@@ -1,0 +1,22 @@
+# Host example for path C: PC local workbench managing an OrangePi Edge.
+# It contains no local config, private key or database.
+# Copy this file to an ignored path such as _local/host.toml, or to a path outside
+# the repository, then replace the placeholders. _local/ is ignored by git.
+# Do not copy it to deploy/linux/host.toml.local: that path is not ignored and must
+# never be packaged or committed.
+# Start from the repository root:
+#   python -m smartcar_debug --mode host --config _local/host.toml --no-browser
+mode = "host"
+name = "SmartCar"
+# Host must listen on loopback only (127.0.0.1 or ::1). The Edge uses its LAN IP.
+listen = "127.0.0.1"
+port = 8765
+
+# Keep the existing Host data directory to retain imported indexes and schemes,
+# or point at a separate directory for a clean remote-only test.
+data_dir = "C:/Users/CHANGE_ME/.smartcar-debug/host"
+
+# Required when the Edge uses a private CA or a self-signed certificate.
+# This is the CA public certificate on the PC (keep it in _local/ or outside the
+# repo), not the Edge server certificate/key. Never put ca.key here.
+# remote_ca = "C:/Users/CHANGE_ME/smartcar-ca/ca.crt"

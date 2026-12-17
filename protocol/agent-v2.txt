@@ -1,0 +1,69 @@
+Agent v2 uses COBS plus a zero delimiter. Header is <BBHH>, with version, command,
+request or frame sequence, and payload length, up to 480 bytes. USB does not
+add CRC. A UART port requires separately verified integrity support before use.
+Protocol integers use little endian. Scalar bytes use the CAPS target byte order.
+
+The host sends a v2 HELLO (0) immediately. The firmware ACKs and replies with
+CAPS (8). A valid HELLO starts a fresh session and clears groups and image demand.
+Other commands require an active session. The host sends PING (15) every 2 seconds.
+Six seconds without valid commands expires the session. Other wire versions are
+discarded before dispatch. Every connection requires firmware built for direct v2 HELLO.
+
+CAPS            <BBBBHHH16sQ> address bits, target endian (0 little/1 big),
+                scalar size mask (1|2|4), flags, min period ms, max slots,
+                max payload, 16-byte build ID, 64-bit boot token.
+Flags bits 0–3 hold max groups; bit 4 reports image support.
+Bit 7 means the peer implements CAPS_EXT (29); bits 5 and 6 remain reserved.
+Legacy peers keep the same CAPS length and may ignore bit 7.
+ACK             <BB> echoed request command and status, header sequence echoed.
+GROUP_SET   9   <BIHB> group ID, generation, period ms, count, then count <IB>.
+GROUP_CLEAR 10  <B> group ID.
+GROUP_SAMPLE 11 <BIIQ> group ID, generation, sample sequence, monotonic µs;
+                followed by concatenated raw scalars in GROUP_SET order.
+STATS       12  Empty query. When advertised by CAPS_EXT, reply with command 12
+                and the request sequence. Eleven u32 values in this order:
+                control, telemetry, image drops; each channel's peak bytes;
+                TX timeouts, link resets, RX overflows, missed sample ticks,
+                longest sampling task interval in microseconds.
+READ        13  <IB> address and width; response READ_VALUE (14) with same
+                request sequence and exactly width bytes. Errors use ACK.
+PING        15  Empty, standard ACK.
+IMAGE_CTRL  16  frame rate u8; 0 disables, 1–100 enables.
+IMAGE_CHUNK 17  <BIQHHHBII> stream ID, frame ID, capture µs, width, height,
+                source stride, pixel format (1 GRAY8, 2 1-bit MSB-first),
+                total size, offset. Each nonfinal chunk carries 452 bytes.
+                GRAY8 can include row padding. For binary, unused bits in the
+                last byte of a row are ignored by the decoder.
+OVERLAY     18  Reserved.
+CAPS_EXT    29  Empty query. Reply with command 29 and a u32 feature mask.
+                Bit 0 enables STATS, bit 1 enables LOG and bit 2 enables
+                PERSIST (22). Bit 3 remains reserved for business commands.
+
+Group IDs 0–3, up to 32 slots across groups. A failed local GROUP_SET leaves
+the active group unchanged; use a nonzero generation. Send once-only writes.
+Status numbers used by v2 retain their established wire values.
+Counters are compared modulo their width. A new session discards old generations.
+
+LOG feature bit 1 is available in CAPS_EXT when enabled. LOG_SET (19) has an
+<IHH> header: nonzero generation, total rules, and fragment offset in rules.
+Each rule is <IIHHB>: FNV-1a basename key (ASCII case-folded), source line,
+nonzero short ID, minimum interval in milliseconds (0 for no per-site limit),
+and alarm flag (0 or 1). Send fragments consecutively starting at offset zero.
+At most 48 rules are accepted; a set takes effect only when complete. An empty
+set clears selection. Duplicate runtime keys or short IDs are rejected.
+
+LOG_EVENT (20) carries <IIQHB>: generation, sequence, source time in µs, short
+ID and flags (bit 0: truncated), followed by up to 192 bytes of UTF-8 text.
+The boot context comes from CAPS. Alarms can overtake ordinary log entries;
+event sequence identifies generation order, not delivery order. LOG_STATS (21)
+receives an empty query and returns <H6I>: rule capacity, formatted, sent,
+queue drops, rate-limited, truncated, and peak queue depth. Counters are
+cumulative for a running firmware instance.
+
+PERSIST (22) is optional. Send <IB> address and width followed by the exactly
+matching scalar bytes returned by READ after a successful WRITE. The device
+checks the width, writable address and current RAM bytes again, stores one
+parameter in the Flash record, and confirms the save via ACK. Status 13 means
+the RAM value changed, 14 means Flash did not confirm the save, and 10 means
+the 32-entry table is full. Firmware applies saved entries before application
+tasks start only when the saved record passes its CRC and build ID matches.

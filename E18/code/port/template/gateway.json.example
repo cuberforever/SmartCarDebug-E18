@@ -1,0 +1,5 @@
+{
+  "arch": "EM_ARM",
+  "build_id": "REPLACE_WITH_32_LOWERCASE_HEX_DIGITS",
+  "ram": [["REPLACE_WITH_START", "REPLACE_WITH_EXCLUSIVE_END"]]
+}

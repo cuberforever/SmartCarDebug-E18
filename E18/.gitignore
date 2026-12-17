@@ -1,0 +1,10 @@
+out/
+tmp/
+mdk/Objects/
+mdk/*.log
+build.log
+mdk/tmp_link_test/
+mdk/scf/test*.scf
+mdk/scf/scf_input.c
+mdk/scf/preprocessed.scf
+*.uvoptx

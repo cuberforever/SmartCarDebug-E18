@@ -1,0 +1,37 @@
+/* Safe scaffold: no I/O and no accessible memory until the board is implemented. */
+#include "board.h"
+#include <string.h>
+
+bool Board_Init(void) { return false; }
+uint32_t Board_Millis(void) { return 0; }
+int Board_ReadByte(uint8_t *byte) { (void)byte; return 0; }
+
+int Board_Submit(agent_channel_t channel, const uint8_t *data, size_t size)
+{
+    (void)channel; (void)data; (void)size;
+    return -1;
+}
+
+void Board_Identity(uint8_t build[16], uint64_t *boot, uint8_t *big_endian)
+{
+    memset(build, 0, 16);
+    *boot = 0;
+    *big_endian = 0;
+}
+
+bool Board_Allowed(uint32_t address, uint8_t length, bool write)
+{
+    (void)address; (void)length; (void)write;
+    return false;
+}
+
+void Board_Read(uint32_t address, uint8_t *data, uint8_t length)
+{
+    (void)address;
+    memset(data, 0, length);
+}
+
+void Board_Write(uint32_t address, const uint8_t *data, uint8_t length)
+{
+    (void)address; (void)data; (void)length;
+}

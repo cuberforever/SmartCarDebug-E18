@@ -1,0 +1,8 @@
+**/__pycache__/**
+**/*.py[cod]
+*.vsix
+*.zip
+*.md
+test/**
+package_vsix.py
+

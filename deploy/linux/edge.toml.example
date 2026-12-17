@@ -1,0 +1,27 @@
+# Edge example only: contains no private key, local config, database or recording.
+# Copy it to /etc/smartcar-debug/edge.toml, then replace all placeholders.
+mode = "edge"
+edge_id = "car-01"
+name = "一号车"
+# 127.0.0.1 is only for a local smoke test on the OrangePi.
+# For path B/C set listen to the actual LAN IPv4 address (for example 192.168.1.50);
+# the server certificate SAN must contain that same IP or DNS name.
+listen = "127.0.0.1"
+port = 8765
+data_dir = "/var/lib/smartcar-debug"
+# Replace with the stable /dev/serial/by-id/... path that resolves to the E18 CDC port.
+serial_port = "/dev/serial/by-id/REPLACE_WITH_ACTUAL_DEVICE"
+baud = 115200
+
+# Generate the service private key and CSR on the Edge. The controlled PC keeps the
+# CA private key and signs a server certificate whose SAN matches the actual access
+# IP/DNS; only the server certificate is returned to the Edge. Clients trust ca.crt;
+# the Edge needs the server certificate/key below, not ca.crt.
+# tls_cert = "/etc/smartcar-debug/car-01.crt"
+# tls_key = "/etc/smartcar-debug/car-01.key"
+
+[pairing]
+# One independent token per client (Host, browser, phone). Keys are only labels;
+# values are the 64-character lowercase SHA-256 of that client's raw token.
+# pc-host = "<64 lowercase hexadecimal characters>"
+# phone = "<64 lowercase hexadecimal characters>"

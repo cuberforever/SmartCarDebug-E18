@@ -1,0 +1,40 @@
+solution:
+  compiler: AC6
+  target-types:
+  - type: e18_freertos_debug
+    device: MIMXRT1064DVL6A
+    optimize: debug
+    define:
+    - AGENT_ENABLE_STATS: '1'
+    # Set to '0' to compile out LOG and its arguments.
+    - AGENT_ENABLE_LOG: '1'
+    - AGENT_LOG_FROM_ISR: '1'
+    misc:
+    - C-CPP:
+      - -gdwarf-5
+  projects:
+  - project: E18.cproject.yml
+
+  # Pre-build: hash the compiled sources and build configuration, then write
+  # code/smartcar_build_id.h before anything is compiled. The header is listed
+  # in E18.cproject.yml, so CMSIS makes the project build depend on this step.
+  # It is deterministic and never reads the linked AXF.
+  #
+  # Post-build: verify the AXF build ID against those same inputs and refresh
+  # the LOG catalog, which remains bound to the final AXF by artifact_sha256.
+  executes:
+  - execute: GenerateBuildId
+    run: powershell -NoProfile -ExecutionPolicy Bypass -File $input(0)$
+    always:
+    input:
+    - $SolutionDir()$/tools/update-build-id.ps1
+    output:
+    - $SolutionDir()$/code/smartcar_build_id.h
+  - execute: GenerateLogIndex
+    run: powershell -NoProfile -ExecutionPolicy Bypass -File $input(0)$
+    always:
+    input:
+    - $SolutionDir()$/tools/update-log-index.ps1
+    - $elf(E18+e18_freertos_debug)$
+    output:
+    - $SolutionDir()$/out/E18/e18_freertos_debug/E18-log-index.json

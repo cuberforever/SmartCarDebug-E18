@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>智能车调试工作台</title>
+  <link rel="stylesheet" href="./workbench.css?v=25">
+  <link rel="stylesheet" href="./annotations.css?v=4">
+  <script src="./watch-plans.js?v=3"></script>
+  <script type="module" src="./workbench.js?v=31"></script>
+  <script type="module" src="./annotations.js?v=5"></script>
+</head>
+<body class="workbench" id="top">
+  <header class="topbar">
+    <span class="brand"><svg viewBox="0 0 24 24" aria-hidden="true" class="glyph"><path d="M2 13h5l3-9 4 16 3-9h5"/></svg>SmartCar</span>
+    <h1 id="title">智能车调试工作台</h1>
+    <output id="connection" aria-live="polite">连接中</output>
+  </header>
+  <main>
+    <section class="device-bar" aria-label="设备与固件">
+      <div class="device-line">
+        <label>设备 <select id="devices"></select></label>
+        <div class="device-status">
+          <output id="index-state" aria-live="polite">未连接设备</output>
+          <small id="index-id"></small>
+        </div>
+        <button id="import-index" hidden>导入 ELF / AXF</button>
+        <button id="upload-bind" class="primary" hidden disabled title="把选中的索引上传到当前香橙派并重新设置采样订阅">上传并绑定索引</button>
+        <div class="row">
+          <button id="record" class="primary" disabled>开始录制</button>
+          <output id="record-state"></output>
+          <button id="disconnect" disabled>断开</button>
+        </div>
+      </div>
+    </section>
+    <div class="connections">
+      <details id="setup">
+        <summary>连接与固件</summary>
+        <div class="toolbar setup-tools">
+          <label>串口 <select id="ports"><option value="">先扫描串口</option></select></label>
+          <button id="scan">扫描</button>
+          <button id="connect" class="primary">连接设备</button>
+          <label>导入 ELF / AXF <input id="file" type="file" accept=".elf,.axf"></label>
+          <label id="edge-upload" hidden>直传香橙派 <input id="edge-file" type="file" accept=".elf,.axf,.json"></label>
+          <label>索引 <select id="indexes"><option value="">选择索引</option></select></label>
+          <button id="bind" disabled>绑定到设备</button>
+        </div>
+        <details class="index-help">
+          <summary>如何上传和绑定索引？</summary>
+          <p>连接香橙派后，在电脑网页选择与固件匹配的索引，再点顶部「上传并绑定索引」。没有匹配项时，请先导入本次构建的 ELF / AXF。此方式只上传解析后的变量索引，已有相同索引时直接复用。绑定会重新设置采样订阅，不会烧录固件或写入参数。</p>
+          <p>使用「直传香橙派」可将 ELF、AXF 或索引 JSON 原文件交给香橙派解析或导入。上传不会自动绑定。</p>
+        </details>
+      </details>
+    <details id="network" class="auxiliary">
+      <summary>连接香橙派</summary>
+      <div class="toolbar network-tools">
+        <label>香橙派地址 <input id="edge-url" type="text" inputmode="url" placeholder="IP 或 https://地址:端口"></label>
+        <label>别名（可选） <input id="edge-alias" maxlength="80" placeholder="留空显示地址"></label>
+        <div class="row">
+          <button id="open-edge">打开香橙派网页</button>
+          <button id="join-edge" class="primary">连接香橙派</button>
+        </div>
+      </div>
+    </details>
+
+    </div>
+    <p id="notice" aria-live="polite" role="status"></p>
+    <section class="scheme-bar" aria-label="全局方案">
+      <div class="scheme-main">
+        <label for="schemes">全局方案</label>
+        <div class="scheme-select">
+          <select id="schemes" aria-label="全局方案"></select>
+          <form id="plan-edit" class="inline-edit" hidden>
+            <input id="scheme-name" required maxlength="64" aria-label="方案名称" autocomplete="off">
+            <button class="primary" type="submit" id="plan-ok">保存</button>
+            <button type="button" id="plan-cancel">取消</button>
+          </form>
+        </div>
+        <div id="plan-actions" class="row">
+          <button id="new-plan" class="square" aria-label="新建方案" title="新建方案">＋</button>
+          <button id="delete" class="square remove" aria-label="删除当前方案" title="删除当前方案及其分组">×</button>
+          <button id="rename-plan">改名</button>
+          <button id="copy-plan" title="复制全部分组和配置">复制</button>
+          <button id="save" title="保存当前监看、波形和收藏">保存快照</button>
+        </div>
+        <small id="plan-summary"></small>
+        <button id="show-plans" aria-expanded="false" aria-controls="plan-library">跨方案追加 ▾</button>
+      </div>
+      <output id="plan-feedback" role="status"></output>
+      <div id="plan-library" hidden>
+        <div class="panel-heading"><small>勾选方案可追加变量，当前方案和日志订阅保持不变。</small><button id="refresh-plans">刷新</button></div>
+        <div id="plan-list"></div>
+      </div>
+    </section>
+    <nav id="pages" aria-label="工作台功能">
+      <button data-page="live" aria-current="page">实时监看</button>
+      <button data-page="logs">日志监看</button>
+      <button data-page="flash">Flash 管理</button>
+      <button data-page="records">录制与文件</button>
+      <button id="open-wave">波形与图像</button>
+      <button id="mcp-help">AI / MCP</button>
+    </nav>
+    <div id="live" class="panels">
+      <section class="symbols-panel" aria-labelledby="symbols-title">
+        <div class="panel-heading">
+          <h2 id="symbols-title"><svg viewBox="0 0 24 24" aria-hidden="true" class="glyph"><path d="M8 4H5v6l-2 2 2 2v6h3m8-16h3v6l2 2-2 2v6h-3M10 12h4"/></svg>变量</h2>
+          <output id="symbol-count"></output>
+          <button id="manage-files" disabled>管理文件</button>
+        </div>
+        <label class="search"><svg viewBox="0 0 24 24" aria-hidden="true" class="glyph"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6"/></svg><input aria-label="搜索变量" id="query" type="search" placeholder="变量、中文名、标签或文件"></label>
+        <div class="variable-filters">
+          <label>范围
+            <select id="symbol-scope"><option value="project">我的列表</option><option value="all">全部（含库与驱动）</option></select>
+          </label>
+          <label>文件 <select id="symbol-file"><option value="">所有文件</option></select></label>
+          <label class="check"><input id="favorites-only" type="checkbox"> 仅收藏</label>
+        </div>
+        <div class="plan-switch watch-destination">
+          <small>勾选即临时监听，reset 后清除。点击分组可多选保存。</small>
+        </div>
+        <div id="symbols"></div>
+      </section>
+      <dialog id="wave-dialog" class="wave-panel" aria-labelledby="wave-title">
+        <div class="row">
+          <h2 id="wave-title"><svg viewBox="0 0 24 24" aria-hidden="true" class="glyph"><path d="M2 13h5l3-9 4 16 3-9h5"/></svg>实时波形</h2>
+          <label>时间窗
+            <select id="span"><option value="2">2 秒</option><option value="10" selected>10 秒</option><option value="30">30 秒</option></select>
+          </label>
+          <button id="pause">暂停</button>
+          <button id="close-wave">关闭</button>
+        </div>
+        <div class="scope-display">
+          <canvas id="wave" width="720" height="420" aria-label="选中设备的实时波形"></canvas>
+          <div id="wave-empty">在变量行点击「波形」开始采样</div>
+        </div>
+        <output id="cursor"></output>
+        <div id="legend"></div>
+        <label class="preview"><input id="image-on" type="checkbox"> 预览图像</label>
+        <canvas id="image" width="188" height="120" aria-label="实时相机图像" hidden></canvas>
+        <output id="image-time"></output>
+      </dialog>
+      <section class="watch-panel" aria-labelledby="watch-title">
+        <div id="group-tools" class="panel-heading">
+          <h2 id="watch-title">变量监听组</h2><small id="group-count"></small>
+          <button id="new-group" class="square" title="新建分组" aria-label="新建分组">＋</button>
+        </div>
+        <form id="group-edit" class="inline-edit" hidden>
+          <input id="group-name" required maxlength="64" aria-label="分组名称" autocomplete="off">
+          <button class="primary" type="submit">保存</button><button type="button" id="group-cancel">取消</button>
+        </form>
+        <div id="group-list"></div>
+        <small id="group-hint"></small>
+        <div class="panel-heading watch-caption"><h2>当前监听</h2><output id="watch-count"></output><button id="watch-access" class="write-access" hidden>申请调参权限</button></div>
+        <output id="watch-feedback" role="status"></output>
+        <div id="watch"></div>
+        <div class="terminal log-preview-box">
+          <div class="tty-head"><b>MCU 日志</b><button id="terminal-link" data-page="logs">查看日志 ›</button></div>
+          <pre id="log-preview">等待设备连接…</pre>
+        </div>
+        <div class="row" id="vofa-tools" hidden>
+          <strong>VOFA+</strong><small id="vofa-state"></small>
+          <button id="vofa-select">保存波形选择</button><button id="vofa-toggle">开始转发</button>
+        </div>
+
+      </section>
+    </div>
+    <dialog id="mcp-guide" aria-labelledby="mcp-title">
+      <div class="panel-heading"><h2 id="mcp-title">AI / MCP</h2><button id="close-mcp">关闭</button></div>
+      <p>在电脑的 VS Code 打开 SmartCar 侧栏 → AI / MCP。首次使用请选择 SmartCarDebug-E18 项目根目录，然后启用 MCP。</p>
+      <p>使用 Codex 时，点击「复制 Codex 命令」，在 PowerShell 执行一次并新开会话。可以先让 AI 查询设备、变量、日志和录制历史。</p>
+      <h3>允许 AI 调参</h3>
+      <p>在插件点击「生成 RAM 授权」，选择变量、有效期和次数，核对设备后确认。可随时查看和撤销。</p>
+      <p class="muted">授权保存在电脑上。使用同一授权文件的 MCP 会在下次写入前重新检查，无需烧录固件。此网页无法修改本地授权。当前 MCP 不支持 Flash 写入或录制启停。</p>
+    </dialog>
+    <div id="logs" hidden>
+      <section class="log-config sheet" aria-label="日志订阅">
+        <div class="panel-heading"><h2>日志监听</h2>
+          <label class="file-pick">导入目录<input id="log-index" type="file" accept=".json" aria-label="导入日志目录"></label>
+        </div>
+        <output id="log-status" aria-live="polite"></output>
+        <h3 class="log-section-title">日志组设置</h3>
+        <div class="log-group-tools">
+          <label for="log-group">分组<select id="log-group" aria-label="日志目标分组"></select></label>
+          <button id="add-log-group">＋ 新建分组</button><button id="rename-log-group">改名</button>
+          <button id="remove-log-group" class="square remove" title="删除此组及其变量和日志" aria-label="删除分组">×</button>
+        </div>
+        <div class="log-group-tools">
+          <label><input type="checkbox" id="log-enabled"> 开启本组日志</label>
+          <label><input type="checkbox" id="log-default"> 默认开启日志</label>
+        </div>
+        <div id="log-editor"></div>
+        <div class="row log-rate">
+          <label>组周期 (ms) <input id="log-period" type="number" min="1" max="65535" value="100"></label>
+          <label><input id="log-alarm" type="checkbox"> 告警优先</label>
+          <button id="log-apply">应用本组设置</button>
+        </div>
+        <div class="panel-heading site-title"><h3>临时监听调用点</h3><output id="site-count"></output><button id="pick-sites">全选</button><button id="clear-sites">取消全选</button></div>
+        <div class="row log-rate">
+          <label>临时周期 (ms) <input id="temp-log-period" type="number" min="1" max="65535" value="100"></label>
+          <label><input id="temp-log-alarm" type="checkbox"> 告警优先</label>
+          <button id="temp-log-apply">应用临时设置</button>
+        </div>
+        <input type="search" id="site-query" placeholder="搜索文件、行号或日志内容" aria-label="搜索日志调用点">
+        <div id="log-sites"></div>
+        <output id="log-feedback" aria-live="polite"></output>
+        <small id="log-sources"></small>
+      </section>
+      <section class="sheet terminal" aria-label="日志输出">
+        <div class="panel-heading"><h2>日志输出</h2><output id="tty-count"></output>
+          <input id="log-filter" type="search" placeholder="过滤输出" aria-label="过滤日志输出">
+          <label><input type="checkbox" id="follow" checked> 跟随</label>
+          <button id="log-pause">暂停显示</button>
+        </div>
+        <pre id="log-output" tabindex="0"></pre>
+        <output id="log-active"></output>
+      </section>
+    </div>
+    <section id="flash" class="sheet" hidden>
+      <div class="panel-heading">
+        <div><h2 id="flash-heading">Flash 保存记录</h2><small id="flash-build"></small></div>
+        <button id="flash-access" class="write-access" hidden>申请调参权限</button>
+        <button id="flash-refresh">刷新记录</button>
+      </div>
+      <div class="panel-heading flash-filters">
+        <span id="flash-source" class="muted">网关确认记录 · MCU 启动覆盖表暂不支持读取或移除</span>
+        <input id="flash-query" type="search" aria-label="筛选 Flash 变量" placeholder="搜索变量名、文件或地址">
+      </div>
+      <div id="flash-alert" role="alert"></div>
+      <output id="flash-notice" role="status"></output>
+      <div id="flash-list"></div>
+    </section>
+    <div id="records" hidden>
+      <section id="storage-info" aria-label="录制存储空间"></section>
+      <section class="sheet recorder">
+        <div class="panel-heading"><h2>车端录制</h2><button data-page="live">查看实时监看</button></div>
+        <p id="record-help" class="muted"></p>
+        <div id="record-metrics" class="row"></div>
+        <div class="row"><button id="record-detail" hidden>查看本次会话</button><output id="record-error"></output></div>
+      </section>
+      <div class="split">
+        <section class="sheet">
+          <div class="panel-heading"><h2>录制历史</h2><button id="refresh-history">刷新</button></div>
+          <div id="history-list"></div>
+        </section>
+        <section class="sheet">
+          <h2>会话与分段文件</h2>
+          <p class="muted" id="archive-help"></p>
+          <div id="session-files"></div>
+        </section>
+      </div>
+    </div>
+    <div id="notes">
+    <section id="annotations-panel" class="annotations-panel" aria-labelledby="annotations-title" hidden>
+      <div class="panel-heading annotations-heading">
+        <div class="annotations-heading-main">
+          <h2 id="annotations-title"><svg viewBox="0 0 24 24" aria-hidden="true" class="glyph"><path d="M4 16 16 4l4 4L8 20H4zM14 6l4 4M12 20h9"/></svg>变量标注</h2>
+          <output id="annotation-target" aria-live="polite">在上方变量列表中点击「标注」选择变量。</output>
+          <span id="annotation-build" class="annotation-build" hidden></span>
+        </div>
+        <button type="button" id="annotation-toggle" aria-controls="annotation-content" aria-expanded="true" aria-label="收起变量标注" title="收起变量标注">
+          <svg class="glyph lucide lucide-chevron-up" viewBox="0 0 24 24" aria-hidden="true"><path d="m18 15-6-6-6 6"/></svg>
+        </button>
+      </div>
+      <div id="annotation-content">
+      <p id="annotation-status" class="annotation-status" role="status" aria-live="polite"></p>
+      <div id="annotation-load-error" class="annotation-error" role="alert" hidden>
+        <span id="annotation-load-error-text"></span>
+        <button type="button" id="annotation-retry">重试</button>
+      </div>
+      <div id="annotation-body" hidden>
+        <div class="annotation-meta-wrap">
+          <div id="annotation-meta" class="annotation-meta"></div>
+          <span id="annotation-dirty" class="annotation-dirty" hidden>有未保存修改</span>
+        </div>
+        <div id="annotation-conflict" class="annotation-conflict" role="alert" hidden>
+          <p id="annotation-conflict-text"></p>
+          <div class="row annotation-conflict-actions">
+            <button type="button" id="annotation-conflict-load">载入最新（覆盖本地）</button>
+            <button type="button" id="annotation-conflict-edit">继续编辑</button>
+            <button type="button" id="annotation-conflict-copy">复制本地内容</button>
+          </div>
+        </div>
+        <div class="annotation-layout">
+          <form id="annotation-form" class="annotation-editor" novalidate>
+            <h3>人工标注 <small>保存后记录当前操作者</small></h3>
+            <div class="annotation-grid">
+              <label>显示名称（中文名）
+                <input id="annotation-display-name" type="text" maxlength="256" autocomplete="off" placeholder="如：左轮实际速度">
+              </label>
+              <label>单位
+                <input id="annotation-unit" type="text" maxlength="64" autocomplete="off" placeholder="如：m/s">
+              </label>
+              <label class="wide">描述
+                <textarea id="annotation-description" rows="2" maxlength="4000" placeholder="含义、方向约定或使用说明（可多行，最多 4000 字符）"></textarea>
+              </label>
+              <label>显示范围最小值
+                <input id="annotation-range-min" type="number" step="any" inputmode="decimal" placeholder="可留空">
+              </label>
+              <label>显示范围最大值
+                <input id="annotation-range-max" type="number" step="any" inputmode="decimal" placeholder="可留空">
+              </label>
+              <p class="annotation-hint wide">范围可只填一端，仅供显示参考，不限制参数写入。</p>
+              <label class="wide">标签
+                <input id="annotation-tags" type="text" autocomplete="off" placeholder="逗号分隔，如：速度, 左轮, 编码器">
+              </label>
+              <div class="wide">
+                <div class="enum-heading">
+                  <span class="annotation-label">枚举标签（原始值 → 标签）</span>
+                  <button type="button" id="annotation-enum-add">添加枚举</button>
+                </div>
+                <p class="annotation-hint">例如把 1 标为“运行”，监听时显示“运行 (1)”。只改变显示，不改变量值。</p>
+                <div id="annotation-enum-rows" class="enum-rows" aria-label="枚举标签列表"></div>
+                <p id="annotation-enum-empty" class="annotation-hint" hidden>未设置枚举标签；点击「添加枚举」新增。</p>
+              </div>
+            </div>
+            <div class="row annotation-actions">
+              <button type="submit" id="annotation-save" class="primary">保存标注</button>
+              <button type="button" id="annotation-reload">重新加载</button>
+              <button type="button" id="annotation-delete" class="danger" hidden>删除标注</button>
+              <small id="annotation-save-hint"></small>
+            </div>
+          </form>
+          <aside class="annotation-history-panel" aria-labelledby="annotation-history-title">
+            <h3 id="annotation-history-title">修订历史 <small id="annotation-history-count" aria-live="polite"></small></h3>
+            <p class="annotation-hint">恢复将生成新版本并保留历史。删除后可选择更早的版本恢复。</p>
+            <div id="annotation-history" class="annotation-history-list" aria-label="修订历史列表"></div>
+          </aside>
+        </div>
+        <details id="annotation-ai-box" class="annotation-ai">
+          <summary>AI 候选 · 本地规则生成，确认后保存</summary>
+          <div class="annotation-ai-body">
+            <p class="annotation-hint">当前阶段以人工标注为主。AI 候选由网关内置启发式规则根据下方源码片段与变量元数据生成，仅作参考；不调用外部模型，也不会自动写入数据库。</p>
+            <label class="annotation-ai-source">源码片段（可选）
+              <textarea id="annotation-source" rows="4" spellcheck="false" placeholder="粘贴变量声明及其注释片段，例如：&#10;// 左轮实际速度&#10;// 单位: m/s&#10;float speed_left = 0.0f;"></textarea>
+            </label>
+            <div class="row annotation-ai-actions">
+              <button type="button" id="annotation-suggest">生成候选</button>
+              <small>留空时按变量名生成标签候选；只有点击候选的「采纳并保存」并确认后才会写入。</small>
+            </div>
+            <p id="annotation-ai-status" class="annotation-status" role="status" aria-live="polite"></p>
+            <div id="annotation-candidates"></div>
+          </div>
+        </details>
+      </div>
+      </div>
+    </section>
+    </div>
+  </main>
+  <dialog id="file-manager" aria-labelledby="file-manager-title">
+    <form method="dialog" class="panel-heading">
+      <h2 id="file-manager-title">管理变量文件</h2>
+      <button>关闭</button>
+    </form>
+    <p class="empty">勾选文件后，其变量会出现在「我的列表」。已有 Watch 和波形不受影响。</p>
+    <label class="search"><span>查找文件</span><input id="file-query" type="search" placeholder="文件名或路径"></label>
+    <div id="managed-files" aria-label="变量文件"></div>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,60 @@
+RT1064 E18 参考端口
+
+从仓库根目录执行 E18/tools/build.ps1。工程入口为 E18/E18.csolution.yml，
+目标 e18_freertos_debug，使用 E18/E18.cproject.yml 和 E18.cbuild-pack.yml。
+保留同级 libraries。参考工具链为 Arm Compiler 6.24、NXP MIMXRT1064_DFP 15.1.0、
+CMSIS Toolbox、Ninja、CMake 和带 pyelftools 的 Python 3.11+。
+脚本环境变量为 CMSIS_TOOLBOX_BIN、AC6_TOOLCHAIN_6_24_0、NINJA_DIR、
+SMARTCAR_PYTHON。可以把最后一个变量指向虚拟环境的 python.exe。
+
+执行路径
+
+1. user/src/main.c 完成板级时钟和 GPIO 初始化后调用 Agent_PortStart()。
+2. code/port/rt1064/agent_port.c 调用 Agent_Init，按配置恢复持久参数，
+   初始化 app_usb、发送队列和工作任务。启动失败进入 fatal_blink。
+3. 调度器启动后，usb_task 独占 RX 和解析器，任务优先级 4，栈深 4096 个
+   StackType_t。发现断链或接收溢出时重置会话。控制队列空间不足时暂停 RX。
+4. sample_task 优先级 5，每 tick 调度一次。当前 FreeRTOSConfig.h 为 1000 Hz，
+   CPU 600 MHz。DWT CYCCNT 提供微秒计时。换主频或 tick 时重新验证换算及回绕。
+5. tx_task 优先级 3，USB 一次最多提交 511 字节，超时 10 ms。切勿向同一 CDC
+   端口输出非协议文本。LOG 的 ISR 路径需遵守 FreeRTOS 中断优先级约束。
+6. 参考工程启用统计、LOG 和参数 Flash，未启用图像。AGENT_ENABLE_* 的定义
+   来自 csolution 和 cproject，库与业务必须使用一致的宏。
+
+地址与持久化
+
+  Agent_PortMemoryAllowed 对读写均允许 [0x20000000, 0x20070000) 和
+  [0x20200000, 0x20280000)。网关 chip_profile.py 的 RT1064 默认值与此对应。
+  端口按 1/2/4 字节对齐访问。不要把这些窗口直接套到另一颗芯片。
+
+  code/port/rt1064/flash_store_rt1064_layout.h 与 mdk/scf 下的 scatter 文件
+  共享分区定义。4 MiB NOR 最后一个 4 KiB 扇区 [0x703FF000, 0x70400000)
+  用于参数。页大小 256 字节。flash_store_rt1064.c 负责 ROM API 和缓存维护。
+  这是一份单区记录。CRC 可发现损坏，不能保证擦写中断后保留旧值。
+  更换链接布局须核对镜像末端、参数区和擦除粒度。未验证前禁用 Flash。
+
+构建 ID 自动生成
+
+  tools/update-build-id.ps1 生成 code/smartcar_build_id.h。输入是 core、
+  port/rt1064、user 下指定扩展名的文件和脚本列出的工程配置、pack 锁及
+  scatter 文件。按相对路径排序，对文件内容和路径构成的清单计算 SHA-256，
+  取前 16 字节。其他 port 和生成头本身不在输入中。外部 SDK、FreeRTOS、
+  CMSIS-DSP 和编译器未全部纳入，更新时另行记录版本并全量重建。
+
+  tools/update-log-index.ps1 从最终 AXF 验证 smartcar_build_id 并生成
+  E18-log-index.json。工程编译应完成 --target all -r，日志应包含
+  Build ID verified 和 Log catalog updated。修改端口、路径或链接脚本后
+  不能沿用历史 AXF 的身份和索引。请记录本次产物的实际值。
+
+  $out = "E18/out/E18/e18_freertos_debug"
+  $catalog = Get-Content "$out/E18-log-index.json" -Raw | ConvertFrom-Json
+  ./E18/tools/update-build-id.ps1 -Verify $catalog.build_id
+  (Get-FileHash "$out/E18.axf" -Algorithm SHA256).Hash.ToLowerInvariant()
+  $catalog.artifact_sha256
+
+  两个 SHA-256 必须相同。设备握手的 build_id 还须与实际导入的 ELF 和
+  日志目录一致。构建或模拟测试通过不代表板上固件已经更新。
+
+移植入口见 README.md 和 AI.md。当前 RT1064 实测构建入口为 CMSIS，
+port.cmake 只列出库端口依赖。外部 CMake 工程仍需提供 SDK、生成头、
+FreeRTOS、链接布局和构建身份生成步骤。

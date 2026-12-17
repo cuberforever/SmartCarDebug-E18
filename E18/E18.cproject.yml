@@ -1,0 +1,861 @@
+project:
+  packs:
+  - pack: NXP::MIMXRT1064_DFP@15.1.0
+  setups:
+  - setup: E18 FreeRTOS USB CDC
+    add-path:
+    - user/inc
+    - cmsis_dsp/include
+    - freertos/FreeRTOS-Kernel/include
+    - freertos/FreeRTOS-Kernel/portable/GCC/ARM_CM7/r0p1
+    - code
+    - code/core
+    - code/core/flash
+    - code/port/rt1064
+    - ../libraries/sdk/startup/mdk
+    - ../libraries/sdk/deceive
+    - ../libraries/sdk/drives
+    - ../libraries/sdk/xip
+    - ../libraries/sdk/utilities
+    - ../libraries/sdk/utilities/debug_console
+    - ../libraries/sdk/utilities/str
+    - ../libraries/sdk/cmsis_drivers
+    - ../libraries/sdk/CMSIS/Include
+    - ../libraries/sdk/CMSIS/Driver/Include
+    - ../libraries/sdk/components/lists
+    - ../libraries/sdk/components/osa
+    - ../libraries/sdk/components/serial_manager
+    - ../libraries/sdk/components/uart
+    - ../libraries/sdk/board
+    - ../libraries/components/fatfs/source
+    - ../libraries/components/fatfs/source/fsl_sd_disk
+    - ../libraries/components/sdmmc
+    - ../libraries/components/sdmmc/common
+    - ../libraries/components/sdmmc/host/usdhc
+    - ../libraries/components/sdmmc/osa
+    - ../libraries/components/sdmmc/sd
+    - ../libraries/components/usb/device
+    - ../libraries/components/usb/include
+    - ../libraries/components/usb/phy
+    - ../libraries/components/usb/usb_cdc_adapter
+    - ../libraries/zf_common
+    - ../libraries/zf_driver
+    - ../libraries/zf_device
+    - ../libraries/zf_components
+    - source
+    debug: 'on'
+    define:
+    - CPU_MIMXRT1064DVL6A
+    - SKIP_SYSCLK_INIT
+    - XIP_EXTERNAL_FLASH: '1'
+    - XIP_BOOT_HEADER_DCD_ENABLE: '1'
+    - XIP_BOOT_HEADER_ENABLE: '1'
+    - PRINTF_FLOAT_ENABLE: '1'
+    - SCANF_FLOAT_ENABLE: '1'
+    - PRINTF_ADVANCED_ENABLE: '1'
+    - SCANF_ADVANCED_ENABLE: '1'
+    - FSL_DRIVER_TRANSFER_DOUBLE_WEAK_IRQ: '0'
+    - USB_STACK_BM
+    - DEBUG
+    - MCUXPRESSO_SDK
+    - SMARTCAR_ENABLE_FLASH: '1'
+    - AGENT_ENABLE_PARAM_FLASH: '1'
+    - SD_ENABLED
+    misc:
+    - C:
+      - -std=c99
+      C-CPP:
+      - -fno-rtti
+      - -funsigned-char
+      - -fshort-enums
+      - -fshort-wchar
+      - -ffunction-sections
+      - -fdata-sections
+      - -fno-common
+      - -fno-builtin
+      - -mthumb
+      ASM:
+      - -masm=auto
+      Link:
+      - --library_type=microlib
+      - --remove --entry=Reset_Handler
+      - --info=totals
+  linker:
+  - script: mdk/scf/MIMXRT1064xxxxx_flexspi_nor.scf
+  groups:
+  - group: user_c
+    files:
+    - file: user/src/isr.c
+      category: sourceC
+    - file: user/src/main.c
+      category: sourceC
+    - file: user/src/app_rtos.c
+      category: sourceC
+    - file: code/port/rt1064/app_usb.c
+      category: sourceC
+    - file: user/src/app_dsp.c
+      category: sourceC
+  - group: user_h
+    files:
+    - file: user/inc/isr.h
+      category: header
+    - file: user/inc/FreeRTOSConfig.h
+      category: header
+    - file: user/inc/app_rtos.h
+      category: header
+    - file: code/port/rt1064/app_usb.h
+      category: header
+    - file: user/inc/app_dsp.h
+      category: header
+  - group: code
+    files:
+    - file: code/core/agent_port.h
+      category: header
+    - file: code/core/agent.h
+      category: header
+    # Generated before compile by the GenerateBuildId execute step. Listing it
+    # here makes the project build depend on that step.
+    - file: code/smartcar_build_id.h
+      category: header
+    - file: code/core/agent_image.c
+      category: sourceC
+    - file: code/core/agent.c
+      category: sourceC
+    - file: code/core/agent_log.c
+      category: sourceC
+    - file: code/port/rt1064/agent_port.c
+      category: sourceC
+    - file: code/core/flash/flash_store.c
+      category: sourceC
+    - file: code/port/rt1064/flash_store_rt1064.c
+      category: sourceC
+    - file: code/core/flash/parameter_store.c
+      category: sourceC
+  - group: zf_common
+    files:
+    - file: ../libraries/zf_common/zf_common_clock.c
+      category: sourceC
+    - file: ../libraries/zf_common/zf_common_clock.h
+      category: header
+    - file: ../libraries/zf_common/zf_common_debug.c
+      category: sourceC
+    - file: ../libraries/zf_common/zf_common_debug.h
+      category: header
+    - file: ../libraries/zf_common/zf_common_fifo.c
+      category: sourceC
+    - file: ../libraries/zf_common/zf_common_fifo.h
+      category: header
+    - file: ../libraries/zf_common/zf_common_font.c
+      category: sourceC
+    - file: ../libraries/zf_common/zf_common_font.h
+      category: header
+    - file: ../libraries/zf_common/zf_common_function.c
+      category: sourceC
+    - file: ../libraries/zf_common/zf_common_function.h
+      category: header
+    - file: ../libraries/zf_common/zf_common_headfile.h
+      category: header
+    - file: ../libraries/zf_common/zf_common_interrupt.c
+      category: sourceC
+    - file: ../libraries/zf_common/zf_common_interrupt.h
+      category: header
+    - file: ../libraries/zf_common/zf_common_typedef.h
+      category: header
+    - file: ../libraries/zf_common/zf_common_vector.h
+      category: header
+  - group: zf_driver
+    files:
+    - file: ../libraries/zf_driver/zf_driver_adc.c
+      category: sourceC
+    - file: ../libraries/zf_driver/zf_driver_adc.h
+      category: header
+    - file: ../libraries/zf_driver/zf_driver_csi.c
+      category: sourceC
+    - file: ../libraries/zf_driver/zf_driver_csi.h
+      category: header
+    - file: ../libraries/zf_driver/zf_driver_delay.c
+      category: sourceC
+    - file: ../libraries/zf_driver/zf_driver_delay.h
+      category: header
+    - file: ../libraries/zf_driver/zf_driver_encoder.c
+      category: sourceC
+    - file: ../libraries/zf_driver/zf_driver_encoder.h
+      category: header
+    - file: ../libraries/zf_driver/zf_driver_exti.c
+      category: sourceC
+    - file: ../libraries/zf_driver/zf_driver_exti.h
+      category: header
+    - file: ../libraries/zf_driver/zf_driver_flash.c
+      category: sourceC
+    - file: ../libraries/zf_driver/zf_driver_flash.h
+      category: header
+    - file: ../libraries/zf_driver/zf_driver_flexio_csi.c
+      category: sourceC
+    - file: ../libraries/zf_driver/zf_driver_flexio_csi.h
+      category: header
+    - file: ../libraries/zf_driver/zf_driver_gpio.c
+      category: sourceC
+    - file: ../libraries/zf_driver/zf_driver_gpio.h
+      category: header
+    - file: ../libraries/zf_driver/zf_driver_iic.c
+      category: sourceC
+    - file: ../libraries/zf_driver/zf_driver_iic.h
+      category: header
+    - file: ../libraries/zf_driver/zf_driver_pit.c
+      category: sourceC
+    - file: ../libraries/zf_driver/zf_driver_pit.h
+      category: header
+    - file: ../libraries/zf_driver/zf_driver_pwm.c
+      category: sourceC
+    - file: ../libraries/zf_driver/zf_driver_pwm.h
+      category: header
+    - file: ../libraries/zf_driver/zf_driver_romapi.c
+      category: sourceC
+    - file: ../libraries/zf_driver/zf_driver_romapi.h
+      category: header
+    - file: ../libraries/zf_driver/zf_driver_sdio.c
+      category: sourceC
+    - file: ../libraries/zf_driver/zf_driver_sdio.h
+      category: header
+    - file: ../libraries/zf_driver/zf_driver_soft_iic.c
+      category: sourceC
+    - file: ../libraries/zf_driver/zf_driver_soft_iic.h
+      category: header
+    - file: ../libraries/zf_driver/zf_driver_soft_spi.c
+      category: sourceC
+    - file: ../libraries/zf_driver/zf_driver_soft_spi.h
+      category: header
+    - file: ../libraries/zf_driver/zf_driver_spi.c
+      category: sourceC
+    - file: ../libraries/zf_driver/zf_driver_spi.h
+      category: header
+    - file: ../libraries/zf_driver/zf_driver_timer.c
+      category: sourceC
+    - file: ../libraries/zf_driver/zf_driver_timer.h
+      category: header
+    - file: ../libraries/zf_driver/zf_driver_uart.c
+      category: sourceC
+    - file: ../libraries/zf_driver/zf_driver_uart.h
+      category: header
+    - file: ../libraries/zf_driver/zf_driver_usb_cdc.c
+      category: sourceC
+    - file: ../libraries/zf_driver/zf_driver_usb_cdc.h
+      category: header
+  - group: zf_device
+    files:
+    - file: ../libraries/zf_device/zf_device_absolute_encoder.c
+      category: sourceC
+    - file: ../libraries/zf_device/zf_device_absolute_encoder.h
+      category: header
+    - file: ../libraries/zf_device/zf_device_bluetooth_ch9141.c
+      category: sourceC
+    - file: ../libraries/zf_device/zf_device_bluetooth_ch9141.h
+      category: header
+    - file: ../libraries/zf_device/zf_device_camera.c
+      category: sourceC
+    - file: ../libraries/zf_device/zf_device_camera.h
+      category: header
+    - file: ../libraries/zf_device/zf_device_icm20602.c
+      category: sourceC
+    - file: ../libraries/zf_device/zf_device_icm20602.h
+      category: header
+    - file: ../libraries/zf_device/zf_device_imu963ra.c
+      category: sourceC
+    - file: ../libraries/zf_device/zf_device_imu963ra.h
+      category: header
+    - file: ../libraries/zf_device/zf_device_imu660ra.c
+      category: sourceC
+    - file: ../libraries/zf_device/zf_device_imu660ra.h
+      category: header
+    - file: ../libraries/zf_device/zf_device_imu660rb.c
+      category: sourceC
+    - file: ../libraries/zf_device/zf_device_imu660rb.h
+      category: header
+    - file: ../libraries/zf_device/zf_device_imu660rc.c
+      category: sourceC
+    - file: ../libraries/zf_device/zf_device_imu660rc.h
+      category: header
+    - file: ../libraries/zf_device/zf_device_ips114.c
+      category: sourceC
+    - file: ../libraries/zf_device/zf_device_ips114.h
+      category: header
+    - file: ../libraries/zf_device/zf_device_ips200.c
+      category: sourceC
+    - file: ../libraries/zf_device/zf_device_ips200.h
+      category: header
+    - file: ../libraries/zf_device/zf_device_key.c
+      category: sourceC
+    - file: ../libraries/zf_device/zf_device_key.h
+      category: header
+    - file: ../libraries/zf_device/zf_device_mpu6050.c
+      category: sourceC
+    - file: ../libraries/zf_device/zf_device_mpu6050.h
+      category: header
+    - file: ../libraries/zf_device/zf_device_mt9v03x.c
+      category: sourceC
+    - file: ../libraries/zf_device/zf_device_mt9v03x.h
+      category: header
+    - file: ../libraries/zf_device/zf_device_mt9v03x_flexio.c
+      category: sourceC
+    - file: ../libraries/zf_device/zf_device_mt9v03x_flexio.h
+      category: header
+    - file: ../libraries/zf_device/zf_device_oled.c
+      category: sourceC
+    - file: ../libraries/zf_device/zf_device_oled.h
+      category: header
+    - file: ../libraries/zf_device/zf_device_ov7725.c
+      category: sourceC
+    - file: ../libraries/zf_device/zf_device_ov7725.h
+      category: header
+    - file: ../libraries/zf_device/zf_device_scc8660.c
+      category: sourceC
+    - file: ../libraries/zf_device/zf_device_scc8660.h
+      category: header
+    - file: ../libraries/zf_device/zf_device_scc8660_flexio.c
+      category: sourceC
+    - file: ../libraries/zf_device/zf_device_scc8660_flexio.h
+      category: header
+    - file: ../libraries/zf_device/zf_device_tft180.c
+      category: sourceC
+    - file: ../libraries/zf_device/zf_device_tft180.h
+      category: header
+    - file: ../libraries/zf_device/zf_device_tsl1401.c
+      category: sourceC
+    - file: ../libraries/zf_device/zf_device_tsl1401.h
+      category: header
+    - file: ../libraries/zf_device/zf_device_type.c
+      category: sourceC
+    - file: ../libraries/zf_device/zf_device_type.h
+      category: header
+    - file: ../libraries/zf_device/zf_device_virtual_oscilloscope.c
+      category: sourceC
+    - file: ../libraries/zf_device/zf_device_virtual_oscilloscope.h
+      category: header
+    - file: ../libraries/zf_device/zf_device_wifi_uart.c
+      category: sourceC
+    - file: ../libraries/zf_device/zf_device_wifi_uart.h
+      category: header
+    - file: ../libraries/zf_device/zf_device_wireless_uart.c
+      category: sourceC
+    - file: ../libraries/zf_device/zf_device_wireless_uart.h
+      category: header
+    - file: ../libraries/zf_device/zf_device_config.h
+      category: header
+    - file: ../libraries/zf_device/zf_device_config.lib
+      category: library
+    - file: ../libraries/zf_device/zf_device_dl1a.c
+      category: sourceC
+    - file: ../libraries/zf_device/zf_device_dl1a.h
+      category: header
+    - file: ../libraries/zf_device/zf_device_dl1b.c
+      category: sourceC
+    - file: ../libraries/zf_device/zf_device_dl1b.h
+      category: header
+    - file: ../libraries/zf_device/zf_device_wifi_spi.c
+      category: sourceC
+    - file: ../libraries/zf_device/zf_device_wifi_spi.h
+      category: header
+    - file: ../libraries/zf_device/zf_device_gnss.c
+      category: sourceC
+    - file: ../libraries/zf_device/zf_device_gnss.h
+      category: header
+    - file: ../libraries/zf_device/zf_device_ble6a20.c
+      category: sourceC
+    - file: ../libraries/zf_device/zf_device_ble6a20.h
+      category: header
+    - file: ../libraries/zf_device/zf_device_ips200pro.c
+      category: sourceC
+    - file: ../libraries/zf_device/zf_device_ips200pro.h
+      category: header
+  - group: zf_components
+    files:
+    - file: ../libraries/zf_components/seekfree_assistant.c
+      category: sourceC
+    - file: ../libraries/zf_components/seekfree_assistant.h
+      category: header
+    - file: ../libraries/zf_components/seekfree_assistant_interface.c
+      category: sourceC
+    - file: ../libraries/zf_components/seekfree_assistant_interface.h
+      category: header
+  - group: sdk_drivers
+    files:
+    - file: ../libraries/sdk/drives/fsl_adc.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_adc.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_adc_etc.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_adc_etc.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_aipstz.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_aipstz.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_aoi.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_aoi.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_bee.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_bee.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_cache.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_cache.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_clock.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_clock.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_cmp.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_cmp.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_common.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_common.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_common_arm.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_common_arm.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_csi.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_csi.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_dcdc.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_dcdc.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_dcp.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_dcp.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_dmamux.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_dmamux.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_edma.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_edma.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_elcdif.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_elcdif.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_enc.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_enc.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_enet.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_enet.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_ewm.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_ewm.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_flexcan.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_flexcan.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_flexcan_edma.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_flexcan_edma.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_flexio.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_flexio.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_flexio_camera.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_flexio_camera.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_flexio_camera_edma.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_flexio_camera_edma.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_flexio_i2c_master.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_flexio_i2c_master.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_flexio_i2s.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_flexio_i2s.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_flexio_i2s_edma.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_flexio_i2s_edma.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_flexio_mculcd.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_flexio_mculcd.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_flexio_mculcd_edma.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_flexio_mculcd_edma.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_flexio_spi.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_flexio_spi.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_flexio_spi_edma.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_flexio_spi_edma.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_flexio_uart.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_flexio_uart.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_flexio_uart_edma.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_flexio_uart_edma.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_flexram.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_flexram.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_flexram_allocate.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_flexram_allocate.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_flexspi.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_flexspi.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_gpc.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_gpc.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_gpio.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_gpio.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_gpt.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_gpt.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_iomuxc.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_kpp.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_kpp.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_lpi2c.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_lpi2c.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_lpi2c_edma.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_lpi2c_edma.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_lpspi.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_lpspi.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_lpspi_edma.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_lpspi_edma.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_lpuart.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_lpuart.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_lpuart_edma.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_lpuart_edma.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_ocotp.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_ocotp.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_pit.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_pit.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_pmu.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_pmu.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_pwm.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_pwm.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_pxp.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_pxp.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_qtmr.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_qtmr.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_rtwdog.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_rtwdog.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_sai.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_sai.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_sai_edma.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_sai_edma.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_semc.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_semc.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_snvs_hp.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_snvs_hp.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_snvs_lp.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_snvs_lp.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_spdif.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_spdif.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_spdif_edma.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_spdif_edma.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_src.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_src.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_tempmon.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_tempmon.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_trng.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_trng.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_tsc.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_tsc.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_usdhc.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_usdhc.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_wdog.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_wdog.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_xbara.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_xbara.h
+      category: header
+    - file: ../libraries/sdk/drives/fsl_xbarb.c
+      category: sourceC
+    - file: ../libraries/sdk/drives/fsl_xbarb.h
+      category: header
+  - group: sdk_device
+    files:
+    - file: ../libraries/sdk/board/board.c
+      category: sourceC
+    - file: ../libraries/sdk/board/board.h
+      category: header
+    - file: ../libraries/sdk/board/clock_config.c
+      category: sourceC
+    - file: ../libraries/sdk/board/clock_config.h
+      category: header
+    - file: ../libraries/sdk/xip/fsl_flexspi_nor_boot.h
+      category: header
+    - file: ../libraries/sdk/xip/fsl_flexspi_nor_boot.c
+      category: sourceC
+    - file: ../libraries/sdk/xip/evkmimxrt1064_sdram_ini_dcd.h
+      category: header
+    - file: ../libraries/sdk/xip/evkmimxrt1064_sdram_ini_dcd.c
+      category: sourceC
+    - file: ../libraries/sdk/xip/evkmimxrt1064_flexspi_nor_config.h
+      category: header
+    - file: ../libraries/sdk/xip/evkmimxrt1064_flexspi_nor_config.c
+      category: sourceC
+    - file: ../libraries/sdk/deceive/system_MIMXRT1064.h
+      category: header
+    - file: ../libraries/sdk/deceive/system_MIMXRT1064.c
+      category: sourceC
+    - file: ../libraries/sdk/deceive/MIMXRT1064_features.h
+      category: header
+    - file: ../libraries/sdk/deceive/MIMXRT1064.h
+      category: header
+    - file: ../libraries/sdk/startup/mdk/startup_MIMXRT1064.S
+      category: sourceAsm
+    - file: ../libraries/sdk/deceive/fsl_device_registers.h
+      category: header
+    - file: ../libraries/sdk/utilities/fsl_assert.c
+      category: sourceC
+    - file: ../libraries/sdk/components/osa/fsl_os_abstraction.h
+      category: header
+    - file: ../libraries/sdk/components/osa/fsl_os_abstraction_bm.c
+      category: sourceC
+    - file: ../libraries/sdk/components/osa/fsl_os_abstraction_bm.h
+      category: header
+    - file: ../libraries/sdk/components/osa/fsl_os_abstraction_config.h
+      category: header
+    - file: ../libraries/sdk/components/lists/fsl_component_generic_list.c
+      category: sourceC
+    - file: ../libraries/sdk/components/uart/fsl_adapter_lpuart.c
+      category: sourceC
+    - file: ../libraries/sdk/components/uart/fsl_adapter_uart.h
+      category: header
+    - file: ../libraries/sdk/utilities/debug_console/fsl_debug_console.c
+      category: sourceC
+    - file: ../libraries/sdk/utilities/debug_console/fsl_debug_console.h
+      category: header
+    - file: ../libraries/sdk/utilities/debug_console/fsl_debug_console_conf.h
+      category: header
+  - group: components_fatfs
+    files:
+    - file: ../libraries/components/fatfs/source/diskio.c
+      category: sourceC
+    - file: ../libraries/components/fatfs/source/diskio.h
+      category: header
+    - file: ../libraries/components/fatfs/source/ff.c
+      category: sourceC
+    - file: ../libraries/components/fatfs/source/ff.h
+      category: header
+    - file: ../libraries/components/fatfs/source/ffconf.h
+      category: header
+    - file: ../libraries/components/fatfs/source/ffsystem.c
+      category: sourceC
+    - file: ../libraries/components/fatfs/source/ffunicode.c
+      category: sourceC
+    - file: ../libraries/components/fatfs/source/fsl_sd_disk/fsl_sd_disk.c
+      category: sourceC
+    - file: ../libraries/components/fatfs/source/fsl_sd_disk/fsl_sd_disk.h
+      category: header
+  - group: components_sdmmc
+    files:
+    - file: ../libraries/components/sdmmc/sdmmc_config.c
+      category: sourceC
+    - file: ../libraries/components/sdmmc/sdmmc_config.h
+      category: header
+    - file: ../libraries/components/sdmmc/common/fsl_sdmmc_common.c
+      category: sourceC
+    - file: ../libraries/components/sdmmc/common/fsl_sdmmc_common.h
+      category: header
+    - file: ../libraries/components/sdmmc/common/fsl_sdmmc_spec.h
+      category: header
+    - file: ../libraries/components/sdmmc/host/usdhc/fsl_sdmmc_host.h
+      category: header
+    - file: ../libraries/components/sdmmc/host/usdhc/non_blocking/fsl_sdmmc_host.c
+      category: sourceC
+    - file: ../libraries/components/sdmmc/osa/fsl_sdmmc_osa.c
+      category: sourceC
+    - file: ../libraries/components/sdmmc/osa/fsl_sdmmc_osa.h
+      category: header
+    - file: ../libraries/components/sdmmc/sd/fsl_sd.c
+      category: sourceC
+    - file: ../libraries/components/sdmmc/sd/fsl_sd.h
+      category: header
+  - group: components_usb
+    files:
+    - file: ../libraries/components/usb/device/usb_device_ehci.c
+      category: sourceC
+    - file: ../libraries/components/usb/device/usb_device_ehci.h
+      category: header
+    - file: ../libraries/components/usb/include/usb.h
+      category: header
+    - file: ../libraries/components/usb/include/usb_misc.h
+      category: header
+    - file: ../libraries/components/usb/include/usb_spec.h
+      category: header
+    - file: ../libraries/components/usb/phy/usb_phy.c
+      category: sourceC
+    - file: ../libraries/components/usb/phy/usb_phy.h
+      category: header
+    - file: ../libraries/components/usb/device/usb_device_dci.c
+      category: sourceC
+    - file: ../libraries/components/usb/device/usb_device_dci.h
+      category: header
+    - file: ../libraries/components/usb/device/usb_device.h
+      category: header
+    - file: ../libraries/components/usb/usb_cdc_adapter/usb_device_cdc_acm.c
+      category: sourceC
+    - file: ../libraries/components/usb/usb_cdc_adapter/usb_device_cdc_acm.h
+      category: header
+    - file: ../libraries/components/usb/usb_cdc_adapter/usb_device_ch9.c
+      category: sourceC
+    - file: ../libraries/components/usb/usb_cdc_adapter/usb_device_ch9.h
+      category: header
+    - file: ../libraries/components/usb/usb_cdc_adapter/usb_device_class.c
+      category: sourceC
+    - file: ../libraries/components/usb/usb_cdc_adapter/usb_device_class.h
+      category: header
+    - file: ../libraries/components/usb/usb_cdc_adapter/usb_device_config.h
+      category: header
+    - file: ../libraries/components/usb/usb_cdc_adapter/usb_device_descriptor.c
+      category: sourceC
+    - file: ../libraries/components/usb/usb_cdc_adapter/usb_device_descriptor.h
+      category: header
+  - group: freertos-kernel
+    files:
+    - file: freertos/FreeRTOS-Kernel/tasks.c
+      category: sourceC
+    - file: freertos/FreeRTOS-Kernel/queue.c
+      category: sourceC
+    - file: freertos/FreeRTOS-Kernel/list.c
+      category: sourceC
+    - file: freertos/FreeRTOS-Kernel/timers.c
+      category: sourceC
+    - file: freertos/FreeRTOS-Kernel/event_groups.c
+      category: sourceC
+    - file: freertos/FreeRTOS-Kernel/stream_buffer.c
+      category: sourceC
+    - file: freertos/FreeRTOS-Kernel/include/FreeRTOS.h
+      category: header
+    - file: freertos/FreeRTOS-Kernel/include/task.h
+      category: header
+    - file: freertos/FreeRTOS-Kernel/include/queue.h
+      category: header
+    - file: freertos/FreeRTOS-Kernel/include/event_groups.h
+      category: header
+    - file: freertos/FreeRTOS-Kernel/include/stream_buffer.h
+      category: header
+    - file: freertos/FreeRTOS-Kernel/include/timers.h
+      category: header
+  - group: freertos-port
+    files:
+    - file: freertos/FreeRTOS-Kernel/portable/GCC/ARM_CM7/r0p1/port.c
+      category: sourceC
+    - file: freertos/FreeRTOS-Kernel/portable/GCC/ARM_CM7/r0p1/portmacro.h
+      category: header
+  - group: freertos-heap
+    files:
+    - file: freertos/FreeRTOS-Kernel/portable/MemMang/heap_4.c
+      category: sourceC
+  - group: cmsis-dsp
+    files:
+    - file: cmsis_dsp/source/CommonTables/arm_common_tables.c
+      category: sourceC
+    - file: cmsis_dsp/source/CommonTables/arm_const_structs.c
+      category: sourceC
+    - file: cmsis_dsp/source/TransformFunctions/arm_bitreversal.c
+      category: sourceC
+    - file: cmsis_dsp/source/TransformFunctions/arm_bitreversal2.c
+      category: sourceC
+    - file: cmsis_dsp/source/TransformFunctions/arm_cfft_f32.c
+      category: sourceC
+    - file: cmsis_dsp/source/TransformFunctions/arm_cfft_init_f32.c
+      category: sourceC
+    - file: cmsis_dsp/source/TransformFunctions/arm_cfft_radix4_f32.c
+      category: sourceC
+    - file: cmsis_dsp/source/TransformFunctions/arm_cfft_radix8_f32.c
+      category: sourceC
+    - file: cmsis_dsp/source/TransformFunctions/arm_cfft_radix4_init_f32.c
+      category: sourceC
+    - file: cmsis_dsp/source/TransformFunctions/arm_rfft_fast_f32.c
+      category: sourceC
+    - file: cmsis_dsp/source/TransformFunctions/arm_rfft_fast_init_f32.c
+      category: sourceC
+    - file: cmsis_dsp/source/ComplexMathFunctions/arm_cmplx_mag_f32.c
+      category: sourceC
+    - file: cmsis_dsp/source/FilteringFunctions/arm_fir_f32.c
+      category: sourceC
+    - file: cmsis_dsp/source/FilteringFunctions/arm_fir_init_f32.c
+      category: sourceC

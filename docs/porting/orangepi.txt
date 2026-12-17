@@ -1,0 +1,106 @@
+香橙派 Edge 部署速查（先读完整清单）
+
+完整流程、命令和验收记录见同目录 orangepi-deploy-checklist.md。本文只记入口和当前实现；
+不要沿用旧文档中的固定 build_id、旧固件路径或已废弃的 Host 配置路径。
+
+一、PC 侧
+- 每个客户端（Host、浏览器、手机）单独生成随机 token；Edge [pairing] 只存其 SHA-256。
+- 证书固定流程：受控 PC 保管 CA 私钥 ca.key（仓库外并备份）；车端生成服务私钥和
+  CSR；PC 用 CA 签发 SAN 含实际访问 IP/DNS 的服务器证书并只返还服务器证书；
+  客户端只信任 ca.crt。Edge 不需要 ca.crt 或 CA 私钥。
+- Host 用仓库忽略的 _local/host.toml 或仓库外路径，不要用 deploy/linux/host.toml.local。
+  Host 的 listen 只能回环（127.0.0.1）；Edge 才使用实际 LAN 地址。
+- 先用带 --config 的命令显式启动 Host 并核对 health.instance_id，再开插件；同端口已有
+  兼容 Host 会被复用，新配置不会生效。核对进程后再决定是否停旧实例，禁止误杀其他服务。
+
+二、打包与安装
+- 在 PC 仓库根目录：
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\deploy\linux\package-edge.ps1 -Python <PY>
+- 产物：dist/edge/smartcar-edge-<VER>.tar.gz（和解包目录）。只含网关 wheel、
+  deploy/linux/edge.toml.example、deploy/linux/smartcar-debug.service、
+  docs/porting/orangepi-deploy-checklist.md、docs/porting/orangepi.txt、SHA256SUMS.txt。
+  脚本校验 wheel 含全部 web 静态资源，并排除 _local、证书/私钥、sqlite、mcap、
+  __pycache__/pyc、配置等；默认不覆盖已有产物。
+- 只传 tar.gz。车端解到新建的 /opt/smartcar-debug/releases/smartcar-edge-<VER>-<时间戳>，
+  cd 后用 sha256sum -c SHA256SUMS.txt 核对，再 pip install 其中的 wheel 到
+  /opt/smartcar-debug/venv。不要整包拷源码、本机配置、证书、数据库或录制，也不要删除
+  或覆盖已有 /opt/smartcar-debug/app、/etc/smartcar-debug、/var/lib/smartcar-debug 文件。
+
+三、车端
+- Edge 示例的 127.0.0.1 只用于板上本机预检；路径 B/C 必须把 listen 写成实际 LAN IPv4，
+  并使证书 SAN 包含该 IP/DNS。绑定精确地址后板上也用该地址访问。
+- 串口用 /dev/serial/by-id/... 稳定路径，解析后须是网关能枚举的同一个 CDC 设备；
+  smartcar 账户加入 dialout（单元另有 SupplementaryGroups=dialout）。
+- 证书/私钥和配置装到 /etc/smartcar-debug（0640 root:smartcar）；数据目录
+  /var/lib/smartcar-debug；服务单元从 release 的 deploy/linux/ 安装，已有文件先备份。
+- 启动前用 smartcar 服务账户按清单 §4 执行 Settings.load 预检：占位值、数据目录读写、
+  串口组/占用、证书可读、监听 IP 已分配、配对哈希格式；另核对 fuser 占用和证书 SAN。
+- systemd 单元：smartcar-debug.service；日志：journalctl -u smartcar-debug；HTTPS 端口
+  （默认 8765/tcp）和 Edge 到 PC 的 UDP 回程按防火墙放行。
+
+四、固定操作顺序（B 和 C 都一样）
+网络连通（CA 校验的 HTTPS health）→ 身份（health: mode/edge_id/demo）→ HTTPS 配对
+（带 token 的 health.paired=true 或浏览器验证配对）→ 设备（/api/v1/devices 唯一在线，
+protocol=2，握手 build_id）→ 导入/绑定 AXF → 日志目录 → 控制权/写入。
+当前日志页有独立“车端配对密钥”框，直接访问 Edge 时要再填一次本客户端 token；
+和主工作台不共享 token。统一同源会话、切车清空凭据是后续项。索引同步目前不自动带
+日志目录；日志目录需在 Edge 日志页或 VS Code“网关: 导入日志目录”单独导入。
+
+五、固件身份（不写死数值）
+生成的身份头 E18/code/smartcar_build_id.h（由 E18/tools/update-build-id.ps1 按构建前
+29 个受管输入生成，不要手改），产物 E18/out/E18/e18_freertos_debug/E18.axf，配套
+E18-log-index.json。每次用清单 §5 命令自动读取：AXF SHA-256、日志 JSON 的
+build_id 与 artifact_sha256（接口索引中字段名 artifact）、/api/v1/devices 的握手
+build_id。要求唯一在线且三来源一致；否则先显示三个来源并停止，不导入/绑定/控制/写入，
+不得按错误地址操作。日志点数、min_period、slots、Flash、图像以本次握手/接口为准。
+自动 build ID 已实现（构建前输入指纹，不再按开关位固定常量），但只覆盖 E18/code、
+E18/user 与 5 个构建配置/链接脚本，不含 libraries/、freertos/、cmsis_dsp/ 以及工具链/
+环境；“同 ID 异 AXF/索引”仍可能发生（增量恢复源码且 mtime 倒退已复现：build_id 仍为
+f475187b…，AXF 为 1477f1f9…、digest 为 085559d4…、7117 变量）。冲突时不要清库，
+按 rt1064.txt 与清单 §0.1/§9 处理；确需烧录时先用 build.ps1（固定传 --target all -r）
+全量重建并复核 AXF SHA-256、变量索引 digest、变量数、test_instance.x 与无 probe。
+2026-12-16 18:38 烧录后状态：
+f475 已受控烧录并运行：build f475187b… / AXF c13d19ff… / 索引 digest 43d6cb3f…
+（6861 变量，test_instance.x=0x200001C4、无 probe）。18:38:16–18:38:20 以 pyocd load
+--erase sector 写入 0x70000000..0x70016800（退出码 0、未整片擦除、未写参数扇区）；
+RAM 读回 build f475…、代码段读回 292eb7d3…5f99 = canonical PT_LOAD；旧整片/参数备份在
+_local/firmware-f475/（old-flash… SHA a45ca2f9…6190、old-params… df4ba060…80bd；回退
+步骤见 _local/audit/firmware-f475-flash-result.md §8，本次未执行/未验证）。Edge car-01
+自动重连 online，已导入并绑定 active_index=43d6cb3f…e56c（parses=1）、导入日志目录
+（sites=1，user/src/main.c:50）。旧 a7f996…/a046… 时代结束：旧索引 a046… 保留未绑定，
+旧方案未清但不参与新 build，旧 Flash 参数被跳过（test_instance.y=2、a 未恢复 32）；
+烧录读回（18:39）时参数扇区物理未变，但 f475-postflash 19:06–19:07 的 PERSIST 写入已覆盖
+旧参数扇区（旧固件回退需同时恢复 old-params-0x703FF000.bin 或整片备份）。不得再把 a046… 绑到 f475 设备，也不得用新
+AXF 解释旧地址。上述数值仅用于辨认本次状态，不作为验收期望值；部署判据始终是上面
+三来源实际核对。18:23 曾有一次无 -r 重建把 E18/out 覆盖为 f07f（AXF f07f0383…、日志
+1acc2cc3…、map f2e6bc27…；同 build ID/同 PT_LOAD，仅 .comment 不同；已留档
+_local/firmware-f475/rebuild-f07f-1823/、未烧录）；18:36:43 已恢复 canonical c13d 后
+才烧录。当前 E18/out 是 canonical c13d，但 E18/tmp 的 188 个 .o
+仍是 18:23 f07f 重建状态：不要无 -r 增量构建；需重建用 build.ps1（--target all -r）或删 E18/tmp
+全量重建并复核四元组，若产物变化须重新烧录并重绑。
+
+六、状态与待验证
+进程在线（systemctl/health）≠ MCU 在线（devices 唯一 online）≠ 索引匹配
+（active_index 对应 build_id 一致）≠ 数据新鲜（有采样需求且 latest/udp_packets 在变）。
+当前尚无统一 last_sample_age_ms 等字段。路径 C 的远端能力透传、远端 LOG 真机转发和
+VS Code/Web 预置灰仍在后续项；Wi-Fi、手机/触摸屏、多客户端和长时间录制等专项仍需
+在香橙派上按清单 §8 留证，不能把本机打包或模拟结果当作真机通过。
+2026-12-16 发布后真机增量（18:38 烧录后；新 build 验证见 f475-postflash 报告，最终验收以 lead 汇总
+为准）：OrangePi 已安装 v1.0.0 并部署 orphan-recovery hotfix；真机 health 为 1.0.0、
+capabilities 15 项（含 annotations），annotations 真机 HTTP 已验证；一次 abrupt Edge
+reboot 后遗留的 orphan 历史会话已由 hotfix 标为 incomplete（见发布说明 §4.1）。
+旧 build a7f996… 时代真实测试（hw-round3-validation.md，17:43–18:20）：10 分钟长录
+605.193 s / 12102 samples / 0 drop / 0 gap / 11 完整段（MCAP 835,481 B，session
+1573b349… completed）；RAM 写 test_instance.y=123456 成功、随后写回 10 并 PERSIST
+保存成功（flash=saved，Flash 账本 verified_this_boot）。旧 build 的 Flash 冷启动恢复
+未证明：3 种 USB 层复位只使 USB 重新枚举/Edge 新 session，MCU boot_id
+000087b2da5b9aad 未变，之后读到 123456/10 只说明 RAM 保留。新 build f475… 除烧录成功/
+运行 build/读回/Edge online/绑定 43d6…/日志目录导入（sites=1）外，f475-postflash 报告
+（_local/audit/f475-postflash-validation.md，19:14 定稿）记录：两次 nRESET 硬件复位后
+Flash 恢复 123456 / 默认 2、LOG 16 条、5 s/90 s 新 build 录制 0 drop/0 gap 通过；报告
+未覆盖的 10 分钟长录、断电/看门狗、Host 远端等仍待验证，最终验收以 lead 汇总为准。
+匿名只读仍含完整索引/地址，首测仅限受控调试网。
+产物口径：dist/release-v1.0.0/ 是发布时（16:19）快照、不含 orphan-recovery hotfix；
+hotfix 重建的 Edge 包在 dist/edge/smartcar-edge-1.0.0.tar.gz（2994f497…，wheel
+3dfe46b7…，17:31；内嵌文档早于本次更新），hotfix 包与最新文档以仓库为准；是否回填
+release 目录由 lead 决定。

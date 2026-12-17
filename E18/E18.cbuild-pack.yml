@@ -1,0 +1,5 @@
+cbuild-pack:
+  resolved-packs:
+    - resolved-pack: NXP::MIMXRT1064_DFP@15.1.0
+      selected-by-pack:
+        - NXP::MIMXRT1064_DFP@15.1.0

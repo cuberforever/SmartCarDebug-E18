@@ -1,0 +1,10 @@
+CompileFlags:
+  CompilationDatabase: d:\work\SmartCarDebug-E18\E18\out\E18\e18_freertos_debug
+
+---
+If:
+  PathMatch: .*\.(c|C|h)$
+CompileFlags:
+  Add:
+    - -include
+    - d:\work\SmartCarDebug-E18\E18\out\E18\e18_freertos_debug\compile_macros_c.h

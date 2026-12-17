@@ -1,0 +1,144 @@
+M0～M6 阶段验证记录 · 0.4.0 候选版
+
+M0 旧版 Node 回归 18 项，Python 旧版 Agent 测试 16 项，扩展脚本冒烟均通过。
+使用原 E18 AXF 检查 197 条地址索引，原校验器通过。同一测试 ELF 在 Host 和 Edge
+生成同样的可移植索引。直接导入索引的 ELF 解析调用次数为零。AC6 生成的样本覆盖
+同名 static、嵌套成员、数组和只读量。模拟模式支持设备身份隔离与重新建立会话。
+
+M1 隔离 E18 用 cbuild 构建通过。逐飞 CDC 的 C、H 哈希原件与隔离副本一致。
+本次在现役设备 COM11 按 VID/PID 1FC9:0094 动态选择，v1 HELLO 收到 ACK 00 00。
+这条实机握手属于原固件。本次未写 MCU 参数，未烧录新固件。正式 StreamBuffer
+组合尚未复测主机停止读取、拔插与 2396 B/ms 压测。
+
+M2 AC6 隔离 E18 构建通过。通用 Agent 在宿主 C 编译器中验证 v1 帧、v2 协商、
+32 槽分组、地址拒绝、失败保留旧组、跳周期、v1 回退和读回。AXF 验证 a、test、
+s_fir.numTaps 类型及权限，并验证构建标记可提取。ECU 新固件 32 路 1 kHz 连续
+60 秒、抖动、CPU、缓存水位和现场写后读回仍待真机验收。
+
+M3 路径 A 模拟网页、串口入口、ELF 离线浏览、Watch/波形合并、双 WebSocket、
+写命令去重和 SQLite 方案已具备。VSIX 已生成，旧扩展脚本回归通过。新增网关
+Watch 使用可靠的本机状态轮询，网页使用 WebSocket。实际 VS Code 窗口与网页
+双向联动、原有 Watch 一次性迁移、工作区及方案完整导入导出尚未验收或补齐。
+
+M4 已构建图像启用版。模拟灰度显示、二值格式、分块重组、乱序、重复和丢块超时
+通过测试。内置示例没有相机源。边线叠加、完整的波形游标联动、实际相机及
+30/60/100 FPS 负载仍待实施或验证。
+
+M5 三路径测试
+A  本机模拟设备与远端共存。Host 解析本地测试 ELF，测试统计一次解析。
+B  模拟 Edge 使用同一套页面/API，可以独自解析 ELF，读写受 HTTPS 配对限制。
+C  Host 用远端索引或发送可移植索引。车端 ELF 解析次数为零，UDP 实际走本机回环。
+共存  B、C 共享一个 Edge 模拟设备会话，物理打开计数为 1，PC 本地模拟仍独立。
+测试通过车端写入控制权互斥，同一请求重复发送只执行一次。基本 MCAP 分段在
+没有网页 WS 客户端时继续采样，分段完成可下载。远端端到端网关控制流用 ASGI
+测试，UDP 用本机套接字。实际 TLS 证书链、香橙派实机、独立手机、两辆真实车、
+全套需求租约/降采样、录制慢盘和掉电、长时间多车负载仍待完成验收。
+记录当前版本只写标量，MCAP 分段没有索引与压缩。录制图像和跨端续租尚不完整。
+
+M6 附 RT1064、AURIX、香橙派说明、裸机定长发送示例、服务部署模板和 Git 忽略
+规则。AURIX 尚无实际编译或板级测试。UART v2 CRC、跨 MCU 网关白名单配置、
+STM32/RT1180 以及香橙派实机部署仍待完成。未初始化 Git、未提交、未推送。
+
+驱动 SHA-256
+zf_driver_usb_cdc.c  0acb9d83dd1243a9426ca8fbf832a6814ffdbb38453bdabd56a790bb15337f20
+zf_driver_usb_cdc.h  8a90eed12fe711ee4347913bfda02d7a19e0ce90812959827294174b6dcea89e
+
+AC6 6.24 链接结果
+M1  RO 77136 B，RW+ZI 313936 B
+M2  RO 79632 B，RW+ZI 317004 B
+含图像  RO 80408 B，RW+ZI 316988 B
+默认无图像  RO 79884 B，RW+ZI 300560 B
+无图像版相比含图像版的链接 RW+ZI 减少 16428 B，主要来自省去 16 KiB 图像队列。
+这些数字是链接结果，不代表 RTOS 运行时栈余量或 USB 负载。
+
+2026-12-15 补充（编译/脚本验证，不计入新真机验收；以下为当时状态，部分已被下方
+2026-12-16 更新取代）
+
+- E18 单目标构建通过（CMSIS Solution 1.70.0 / cbuild 2.14.0 / ArmClang 6.24.0 /
+  Ninja 1.12.1 / CMake 4.2.3）；构建日志显示链接后执行 GenerateLogIndex，
+  生成日志目录的 artifact_sha256 与当次 AXF c99e078a... 一致；build.ps1 和
+  cbuild --target all 两条路径都验证过。
+- VS Code 0.4.6 的源码结构体成员修复按交接记录已在 COM12 上验证；本轮没有
+  再次烧录或做新的真机性能测试。当时设备离线，网关仍保留旧索引/旧日志目录，
+  当时固定构建 ID 下的同 ID 保护会阻止直接导入新 AXF；当时自动构建 ID 待实现。
+  `c99e078a...` 属旧常量基线，后续自动构建 ID 已实现，见下。
+
+2026-12-16 固件身份更新（只读核对；未构建、未烧录、未真机）
+
+- 上段“2026-12-15 补充”是当时状态，其中“当前固定构建 ID”“自动构建 ID 待实现”
+  已被 2026-12-15 后半的自动 build ID 实现取代；`c99e078a...` 是旧常量基线 AXF。
+  该段保留为历史，不再代表当前本地产物。
+- 自动构建 ID 已实现并本地验证：构建前按 29 个受管输入（E18/code、E18/user 与
+  5 个构建配置/链接脚本）的指纹写 smartcar_build_id.h，链接后 GenerateLogIndex
+  校验；只覆盖受管输入，不含 libraries/、freertos/、cmsis_dsp/ 与工具链/环境。
+- 本地已构建、未烧录的候选：build ID f475187b9bd97ae4b9502d67e063106d；
+  AXF SHA-256 c13d19ff0a39dd6754c46f5fdc65b334f15b591270396267e01c08f940fbf902
+  （1,202,436 B）；变量索引 digest
+  43d6cb3ffb76b0b2e0e87d514859281374023ed7d9d3316bef8fa37a9b6ae56c；
+  6861 变量；test_instance.x=0x200001C4；无 build_id_layout_probe；日志目录
+  E18-log-index.json 的 build_id=f475187b…、artifact_sha256=c13d19ff…、1 个
+  eligible 点 user/src/main.c:50（文件 SHA-256 b3db0390…）。本轮读取的 E18.axf /
+  E18-log-index.json / smartcar_build_id.h 与 _local/firmware-identity/final/ 归档
+  逐字节一致；E18/build.log 含 [1/189]…[189/189]、Executing: GenerateBuildId、
+  Executing: GenerateLogIndex、Build ID verified: f475…、Log catalog updated。
+- 当前板端旧固件（按 lead 口径，2026-12-16 审计未重新握手）：build ID
+  a7f996ce1120418991b3005c95a77fda、变量索引 digest
+  a04691925a60d42a396a73c711ec84089a411e746add0689b361796fb9357f0a
+  （6861 变量），对应旧基线 AXF c99e078af4ef2753…。旧 a7f996… 至少对应 4 份
+  不同 AXF/索引；仓库无本次握手记录，本地 Host DB 最新 a7f996… 行是
+  c916…/db3089… 的另一份索引，现场须只读握手确认。旧固件运行时不得导入/绑定
+  新 f475…/43d6… 索引、日志目录或用新 AXF 解释旧地址。
+- 烧录前门槛：增量恢复源码且 mtime 倒退可产出 build_id 仍为 f475187b…、但
+  AXF 1477f1f9…、索引 digest 085559d4…、7117 变量的混合 AXF，且 -Verify /
+  GenerateLogIndex 均通过。因此确需烧录时必须先在干净源码上用 build.ps1
+  （脚本固定传 --target all -r）全量重建（或删 E18/tmp 后重建），核对构建日志与
+  AXF SHA-256、索引 digest、变量数、test_instance.x、无 probe；不能只对 build ID，
+  也不能用 IDE/手工增量
+  构建的 AXF 烧录。新 build ID 还会使旧 a7f996… 的 Flash 参数记录被跳过，
+  烧录前应记录当前调参值或明确接受默认值。
+- 边界：本轮为文档只读核对，没有构建、烧录、连接串口/车端/Gateway，也没有新的
+  真机验收。新 build 的真机握手、采样/写入、LOG 订阅、断线重连、Flash 参数恢复
+  均未验证。
+
+2026-12-16 18:38 f475 受控烧录与真机验证更新（烧录后）
+
+- 上段“未烧录/未验证”为 18:38 前只读核对时点状态，保留为历史；18:38 起 f475 已受控
+  烧录并运行（证据：_local/audit/firmware-f475-flash-result.md；gitignored）。
+- 烧录：18:38:16–18:38:20 CST，`pyocd load --probe cmsisdap: --cbuild-run
+  "out\E18+e18_freertos_debug.cbuild-run.yml" --erase sector`，退出码 0；仅写
+  0x70000000..0x70016800（92,160 B），未整片擦除、未写参数扇区 0x703FF000..0x70400000。
+  烧录后 RAM 0x80012182 读到 build f475187b…；代码段读回 SHA-256 292eb7d3…5f99 =
+  canonical AXF PT_LOAD；参数扇区读回哈希 df4ba060…80bd 未变。旧整片/参数备份在
+  _local/firmware-f475/（old-flash… a45ca2f9…6190、old-params… df4ba060…80bd）；
+  回退步骤见烧录报告 §8（未执行/未验证）。
+- Edge：OrangePi car-01 自动重连 online，build_id=f475…、session_id=90baa68d…、
+  active_index=43d6cb3f…e56c（parses=1）、日志目录 sites=1（user/src/main.c:50）、
+  transport=usb_cdc、link_state=online、param_flash=true；workspace revision 35。旧索引
+  a046…（a7f996…/c99e…）保留未绑定；旧方案未清但不参与新 build。旧 a7f996…/a046…
+  时代结束；旧 Flash 参数被跳过（test_instance.y=2、a 未恢复 32）；烧录读回时参数扇区
+  物理保留，但 f475-postflash 19:06–19:07 的 PERSIST 写入已覆盖旧参数扇区（旧固件回退
+  需同时恢复 old-params/整片备份）。
+- 构建树：18:23:33 无 -r 重建的 f07f（AXF f07f0383…、日志 1acc2cc3…、map f2e6bc27…；
+  同 build ID/同 PT_LOAD、仅 .comment 不同）已留档 _local/firmware-f475/rebuild-f07f-1823/、
+  未烧录；18:36:43 已恢复 canonical c13d 后烧录。当前 E18/out 是 canonical c13d，但
+  E18/tmp 的 188 个 .o 仍是 18:23 f07f 重建状态：不要无 -r 增量构建；
+  需重建用 build.ps1（--target all -r）或删 E18/tmp 全量重建并复核四元组。
+- 旧 build a7f996… 时代真实测试（_local/audit/hw-round3-validation.md，17:43–18:20）：
+  - 10 分钟长录（test_instance.x/y @100 ms）：605.193 s、12102 samples、dropped=0、
+    gaps=0、11 段全部 complete（10 rotated + 1 stopped）、MCAP 835,481 B；session
+    1573b349… status=completed、complete=true。
+  - RAM 写 test_instance.y=123456 成功；随后写回 10 并 PERSIST 保存成功
+    （state=verified、value=10、version=1、flash=saved；Flash 账本 verified_this_boot）。
+  - 旧 build 的 Flash 冷启动恢复未证明：3 种 USB 层复位（authorized、hub port disable、
+    usbreset）只使 USB 重新枚举/Edge 新 session，MCU boot_id=000087b2da5b9aad 始终未变；
+    之后读到 123456/10 只说明 RAM 保留。
+- 新 build f475…：除烧录成功 + 运行 build ID + Flash 读回 + Edge 自动握手 online + 索引绑定 +
+  日志目录导入外，`f475-postflash` 报告（`_local/audit/f475-postflash-validation.md`，19:14 定稿）
+  记录：两次 nRESET 硬件复位后 Flash 恢复 123456 / 默认 2、LOG 16 条、5 s/90 s 新 build 录制
+  0 drop/0 gap 均通过；并释放全部临时资源、最终 test_instance.y=2。**报告未覆盖**：10 分钟长录
+  （旧 build 已做）、断电/看门狗（仅 nRESET）、压力、Host 远端路径等仍待验证；最终验收以 lead
+  汇总为准；不得把已烧录或单份报告写成最终真机验收通过。
+- 发布：hotfix 后当前工作树全量 964 tests OK（skipped=2）/185.978s（_local/docs-caps/
+  python-full.log，以实际复跑为准）；dist/release-v1.0.0/ 是发布时（16:19）快照，
+  不含 orphan-recovery hotfix；hotfix 重建 Edge 包在 dist/edge/smartcar-edge-1.0.0.tar.gz
+  （2994f497…）；hotfix 包与最新文档以仓库为准；是否回填 release 目录由 lead 决定。

@@ -1,0 +1,19 @@
+[Unit]
+Description=SmartCar Edge workbench
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=smartcar
+Group=smartcar
+SupplementaryGroups=dialout
+StateDirectory=smartcar-debug
+ExecStart=/opt/smartcar-debug/venv/bin/python -m smartcar_debug --mode edge --config /etc/smartcar-debug/edge.toml --no-browser
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

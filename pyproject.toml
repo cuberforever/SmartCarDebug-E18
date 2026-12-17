@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "smartcar-debug"
+version = "1.0.0"
+description = "SmartCar Host and Edge debugging gateway"
+requires-python = ">=3.11"
+dependencies = ["pyelftools>=0.32,<1", "pyserial==3.5", "fastapi>=0.115,<1", "uvicorn[standard]>=0.34,<1", "httpx>=0.28,<1"]
+
+[tool.setuptools.packages.find]
+where = ["gateway"]
+
+[tool.setuptools.package-data]
+smartcar_debug = ["web/*.html", "web/*.js", "web/*.css"]

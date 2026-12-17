@@ -1,0 +1,12 @@
+发行说明
+
+第三方源码随 VSIX 捆绑的仅有 pyelftools 0.33。许可证文本在
+vscode-extension/python/vendor/LICENSE_pyelftools.txt。网关 wheel 的第三方
+依赖由 Python 安装器单独安装，安装包包含其原始许可证。直接运行依赖包括
+pyelftools、pyserial、FastAPI、Uvicorn、httpx 和 Uvicorn 的 WebSocket 后端。
+已测试的版本见 requirements-verified.txt。
+
+逐飞 SDK、FreeRTOS、CMSIS DSP 与 RT1064 原工程由使用者的 E18 工程提供，
+脚本按原样复制到隔离构建目录。这些树不随候选源码、wheel 或 VSIX 分发。
+历史 USB 压测脚本和报告见 usb_bench。录制分段依据 MCAP 文件规范生成未索引、
+未压缩的记录，规范见 https://mcap.dev/spec 。

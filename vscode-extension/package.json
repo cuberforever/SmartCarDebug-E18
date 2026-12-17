@@ -1,0 +1,281 @@
+{
+  "name": "elf-address-viewer",
+  "displayName": "ELF Address Viewer + RT1064 Agent",
+  "description": "Browse ELF addresses and debug RT1064 through the SmartCar gateway.",
+  "version": "1.5.10",
+  "publisher": "local-dev",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onLanguage:c",
+    "onLanguage:cpp",
+    "onView:smartcar.debug",
+    "onView:smartcar.watch"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "mcpServerDefinitionProviders": [
+      {
+        "id": "smartcar.gateway",
+        "label": "SmartCar MCP"
+      }
+    ],
+    "commands": [
+      {
+        "command": "rt1064Agent.gateway.mcpStart",
+        "title": "SmartCar: 启用 MCP"
+      },
+      {
+        "command": "rt1064Agent.gateway.mcpStop",
+        "title": "SmartCar: 停用 MCP"
+      },
+      {
+        "command": "rt1064Agent.gateway.mcpConfigure",
+        "title": "SmartCar: 配置 MCP 项目路径"
+      },
+      {
+        "command": "rt1064Agent.gateway.mcpCopy",
+        "title": "SmartCar: 复制 Codex MCP 接入命令"
+      },
+      {
+        "command": "elfAddress.loadIndex",
+        "title": "ELF Address Viewer: Load ELF/AXF or Address Index"
+      },
+      {
+        "command": "elfAddress.selectVariable",
+        "title": "ELF Address Viewer: Find Addressable Variable"
+      },
+      {
+        "command": "elfAddress.copyAtCursor",
+        "title": "Copy ELF Address at Cursor"
+      },
+      {
+        "command": "elfAddress.copyAddress",
+        "title": "Copy ELF Address"
+      },
+      {
+        "command": "elfAddress.openDeclaration",
+        "title": "ELF Address Viewer: Open Addresses on Declaration"
+      },
+      {
+        "command": "rt1064Agent.gateway.open",
+        "title": "SmartCar: 打开网页工作台",
+        "icon": "$(link-external)"
+      },
+      {
+        "command": "rt1064Agent.gateway.connect",
+        "title": "SmartCar: 连接本地设备",
+        "icon": "$(plug)"
+      },
+      {
+        "command": "rt1064Agent.gateway.portMenu",
+        "title": "SmartCar: 管理网关串口"
+      },
+      {
+        "command": "rt1064Agent.gateway.disconnect",
+        "title": "SmartCar: 断开网关设备"
+      },
+      {
+        "command": "rt1064Agent.gateway.select",
+        "title": "SmartCar: 切换网关设备",
+        "icon": "$(list-selection)"
+      },
+      {
+        "command": "rt1064Agent.gateway.joinEdge",
+        "title": "SmartCar: 加入远程车端"
+      },
+      {
+        "command": "rt1064Agent.gateway.import",
+        "title": "SmartCar: 导入固件到网关",
+        "icon": "$(file-add)"
+      },
+      {
+        "command": "rt1064Agent.gateway.bindIndex",
+        "title": "SmartCar: 绑定已导入的固件索引"
+      },
+      {
+        "command": "rt1064Agent.gateway.add",
+        "title": "SmartCar: 添加网关 Watch",
+        "icon": "$(add)"
+      },
+      {
+        "command": "rt1064Agent.gateway.addAtCursor",
+        "title": "SmartCar: 添加光标变量到网关 Watch",
+        "icon": "$(radio-tower)"
+      },
+      {
+        "command": "rt1064Agent.gateway.remove",
+        "title": "SmartCar: 移出网关 Watch",
+        "icon": "$(close)"
+      },
+      {
+        "command": "rt1064Agent.gateway.period",
+        "title": "SmartCar: 修改网关采样周期",
+        "icon": "$(clock)"
+      },
+      {
+        "command": "rt1064Agent.gateway.write",
+        "title": "SmartCar: 写入并读回",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "rt1064Agent.gateway.logImport",
+        "title": "网关: 导入日志目录"
+      },
+      {
+        "command": "rt1064Agent.gateway.logSelect",
+        "title": "网关: 选择日志调用点"
+      },
+      {
+        "command": "rt1064Agent.gateway.schemes",
+        "title": "网关: 管理监看方案",
+        "icon": "$(list-selection)"
+      },
+      {
+        "command": "rt1064Agent.gateway.logAtCursor",
+        "title": "网关: 订阅光标所在 LOG"
+      },
+      {
+        "command": "rt1064Agent.gateway.logShow",
+        "title": "网关: 打开 MCU 日志"
+      },
+      {
+        "command": "rt1064Agent.gateway.logFilter",
+        "title": "网关: 筛选 MCU 日志"
+      },
+      {
+        "command": "rt1064Agent.gateway.logStop",
+        "title": "网关: 关闭临时日志订阅"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "smartcar",
+          "title": "SmartCar",
+          "icon": "resources/agent.svg"
+        }
+      ],
+      "panel": [
+        {
+          "id": "smartcar-monitor",
+          "title": "SmartCar",
+          "icon": "resources/agent.svg"
+        }
+      ]
+    },
+    "views": {
+      "smartcar": [
+        {
+          "id": "smartcar.debug",
+          "name": "调试",
+          "type": "webview"
+        }
+      ],
+      "smartcar-monitor": [
+        {
+          "id": "smartcar.watch",
+          "name": "变量监听",
+          "type": "webview"
+        }
+      ]
+    },
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "elfAddress.openDeclaration",
+          "when": "false"
+        },
+        {
+          "command": "rt1064Agent.gateway.write",
+          "when": "false"
+        },
+        {
+          "command": "rt1064Agent.gateway.remove",
+          "when": "false"
+        },
+        {
+          "command": "rt1064Agent.gateway.period",
+          "when": "false"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "rt1064Agent.gateway.select",
+          "when": "view == smartcar.debug",
+          "group": "navigation@2"
+        },
+        {
+          "command": "rt1064Agent.gateway.import",
+          "when": "view == smartcar.debug",
+          "group": "navigation@3"
+        },
+        {
+          "command": "rt1064Agent.gateway.add",
+          "when": "view == smartcar.debug",
+          "group": "navigation@4"
+        },
+        {
+          "command": "rt1064Agent.gateway.schemes",
+          "when": "view == smartcar.debug",
+          "group": "navigation@6"
+        },
+        {
+          "command": "rt1064Agent.gateway.open",
+          "when": "view == smartcar.debug",
+          "group": "navigation@7"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "elfAddress.copyAtCursor",
+          "when": "editorLangId == c || editorLangId == cpp",
+          "group": "navigation@99"
+        },
+        {
+          "command": "rt1064Agent.gateway.addAtCursor",
+          "when": "editorLangId == c || editorLangId == cpp",
+          "group": "navigation@98"
+        },
+        {
+          "command": "rt1064Agent.gateway.logAtCursor",
+          "when": "editorLangId == c || editorLangId == cpp",
+          "group": "navigation@70"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "ELF Address Viewer",
+      "properties": {
+        "elfAddress.agentPythonPath": {
+          "type": "string",
+          "default": "python",
+          "description": "本机网关的 Python 解释器，需安装 smartcar-debug。留用默认值时自动查找。"
+        },
+        "elfAddress.gatewayPeriodMs": {
+          "type": "integer",
+          "default": 20,
+          "minimum": 1,
+          "maximum": 65535,
+          "description": "网关 Watch 和从编辑器添加波形的默认采样周期（毫秒）。实际下限由当前设备协商，RT1064 Agent v2 可到 1 ms。"
+        },
+        "elfAddress.gatewayPort": {
+          "type": "integer",
+          "default": 8765,
+          "minimum": 1024,
+          "maximum": 65535,
+          "description": "Loopback port for the shared SmartCar Host gateway."
+        },
+        "elfAddress.gatewayConfig": {
+          "type": "string",
+          "default": "",
+          "description": "可选：启动或复用本机 Host 时使用的 TOML 配置文件路径。留空使用默认配置；相对路径按工作区解析。修改后需要明确重启 Host，插件不会结束其他进程。"
+        }
+      }
+    }
+  }
+}
