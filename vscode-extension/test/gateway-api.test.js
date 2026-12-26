@@ -303,3 +303,155 @@ test("inline Flash request stops on cancelled confirmation or missing control",a
   await assert.rejects(h.write(row,input),/控制权/);
   assert.deepEqual(h.calls.filter(x=>x.body).map(x=>x.body.action),["control"]);
 });
+
+test("a status-only refresh is upgraded once when the monitor becomes visible",async t=>{
+  const h=host(t,()=>[200,{}]);
+  delete h.refresh;
+  const calls=[];
+  let release;
+  h.refreshState=async statusOnly=>{
+    calls.push(statusOnly);
+    if (statusOnly) await new Promise(resolve=>{release=resolve;});
+  };
+  const background=h.refresh(true), full=h.refresh(false), extra=h.refresh(false);
+  release();
+  await Promise.all([background,full,extra]);
+  assert.deepEqual(calls,[true,false]);
+});
+
+test("a stale background snapshot cannot revert a workspace change or resurrect old samples",async t=>{
+  const h=host(t,()=>[200,{}]);
+  h.statusBar={};
+  let release;
+  const stale=snapshot();
+  const fresh=snapshot();
+  fresh.type="snapshot"; fresh.revision++; fresh.selected="local";
+  global.fetch=async(url,{method})=>{
+    const route=url.split("/api/v1/")[1];
+    if(route==="workspace"&&method==="GET")await new Promise(resolve=>{release=resolve;});
+    const data=route==="health"?{service:"smartcar-debug",api_version:1,mode:"host",mcu_handshake:"v2-direct"}:
+      route==="workspace"?(method==="POST"?fresh:stale):route==="latest"?{"edge-a":{session_id:"mcu",values:{a:999}}}:{};
+    return {ok:true,json:async()=>structuredClone(data)};
+  };
+  const refresh=h.refreshState(false);
+  await h.change("select",{device_id:"local"},h.snapshot,false);
+  release();await refresh;
+  assert.equal(h.snapshot.selected,"local");
+  assert.equal(h.snapshot.revision,fresh.revision);
+  assert.equal(h.latest.a,undefined);
+});
+
+test("LOG bulk changes reject a reset between rendering and reading the remote catalog",async t=>{
+  const h=host(t,()=>[200,{}]);
+  const view=new Dashboard({},h);
+  view.scope="edge";
+  const changes=[];
+  h.logs={
+    read:async device_id=>({device_id,session_id:"replacement",sites:[{id:41}],temporary:[41]}),
+    update:async(...args)=>changes.push(args)
+  };
+  await assert.rejects(view.logSetAll(false),{status:409});
+  await assert.rejects(view.logSetAll(true),{status:409});
+  await assert.rejects(view.logTempSettings({period:51}),{status:409});
+  assert.deepEqual(changes,[]);
+});
+
+test("late LOG responses cannot be published after a device switch",async t=>{
+  const h=host(t,()=>[200,{}]);
+  const view=new Dashboard({},h);
+  view.scope="before";view.log={device_id:"edge-a",session_id:"mcu",sites:[]};
+  const logs={device_id:"edge-a",session_id:"mcu",sites:[{id:8}],temporary:[],temporary_rules:{period_ms:25,alarm:true}};
+  let sent;
+  h.logs={
+    read:async()=>logs,
+    update:async(current,action,body)=>{
+      sent={action,body};
+      h.snapshot={...h.snapshot,selected:"local"};view.scope="after";
+      view.log={device_id:"local",session_id:"usb",sites:[]};
+      return {...logs,temporary:body.sites};
+    }
+  };
+  await assert.rejects(view.logToggle(8,true),{status:409});
+  assert.deepEqual(sent,{action:"select",body:{sites:[8],period_ms:25,alarm:true}});
+  assert.equal(view.log.device_id,"local");
+});
+
+test("dashboard auxiliary poll discards a late renew after an asynchronous session switch",async t=>{
+  const h=host(t,()=>[200,{}]);
+  const view=new Dashboard({},h,async()=>({records:[{name:"old"}]}));
+  view.scope="before";view.update=()=>{};
+  const logs={device_id:"edge-a",session_id:"mcu",sites:[{id:8}],temporary:[8]};
+  h.logs={
+    read:async()=>logs,
+    update:async()=>{
+      view.scope="after";
+      h.snapshot={...h.snapshot,selected:"local"};
+      view.log=undefined;view.flash.invalidate();
+      return logs;
+    }
+  };
+  await view.aux(h.selected());
+  assert.equal(view.log,undefined);
+  assert.deepEqual(view.flash.state,{});
+});
+
+test("Linux registered programs skip MCU Flash queries for local and remote connections",async t=>{
+  const h=host(t,()=>[200,{}]);
+  const calls=[];
+  const view=new Dashboard({},h,async route=>{calls.push(route);return {};});
+  view.update=()=>{};
+  h.logs={read:async id=>({device_id:id,session_id:h.selected().session_id,sites:[],temporary:[]})};
+  for (const [selected,field] of [["edge-a","source_transport"],["local","transport"]]) {
+    h.snapshot.selected=selected;
+    h.selected()[field]="local_socket";
+    view.flash.expand({visible:true},true);
+    await view.aux(h.selected());
+    await view.flash.sync(true);
+    assert.equal(view.flash.state.ledger,undefined);
+  }
+  assert.deepEqual(calls,[]);
+});
+
+test("direct workspace responses immediately discard mismatched samples and bound variables",async t=>{
+  const h=host(t,()=>[200,{}]);
+  assert(h.rows().length>0);
+  h.latest={a:42};
+  const another=snapshot();
+  another.devices[0].active_index="other";
+  h.adoptSnapshot(another);
+  assert.deepEqual(h.latest,{});
+  assert.equal(h.index,undefined);
+  assert.deepEqual(h.rows(),[]);
+  assert.equal(h.byKey,undefined);
+  h.latest={b:12};
+  h.adoptSnapshot(undefined);
+  assert.equal(h.selected(),undefined);
+  assert.deepEqual(h.latest,{});
+});
+
+test("stale write confirmation after a session change cannot acquire control on another target",async t=>{
+  const h=host(t,path=>[200,path==="latest"?{"edge-a":{session_id:"mcu",values:{a:1}}}:{}]);
+  const originalWarning=mock.window.showWarningMessage;
+  t.after(()=>{mock.window.showWarningMessage=originalWarning;});
+  mock.window.showWarningMessage=async()=>{
+    h.adoptSnapshot({...snapshot(),selected:"local"});
+    return "写入";
+  };
+  await assert.rejects(h.write({key:"a",writable:true,name:"a"},{value:"2",version:0}),/已切换/);
+  assert(!h.calls.some(x=>x.body));
+});
+
+test("a late temporary watch response from another session cannot extend the selected lease",async t=>{
+  const h=host(t,()=>[200,{type:"temporary_watch",device_id:"edge-a",session_id:"old",entries:{a:20}}]);
+  await h.change("watch_renew",{},h.snapshot,false);
+  assert.equal(h.temporaryWatch.size,0);
+});
+
+test("cursor log selection cannot reuse the same numeric site on the next device",async t=>{
+  const h=host(t,()=>[200,{}]);
+  const view=new Dashboard({},h);
+  const source={device_id:"edge-a",session_id:"mcu",sites:[{id:3}],temporary:[]};
+  h.snapshot.selected="local";
+  h.logs={update:async()=>assert.fail("must not write a stale subscription")};
+  await assert.rejects(view.logToggle(3,true,source),{status:409});
+});

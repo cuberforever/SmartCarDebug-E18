@@ -10,9 +10,11 @@
 | `core/flash/` | 参数记录、CRC、读回校验 | 需要持久化时接入底层存储 |
 | `port/<board>/` | 调度、链路、内存、身份、时钟、驱动和配置 | 每个目标选择一个目录 |
 | 目标应用 | 启动文件、链接布局、SDK、时钟和业务 | 添加库，调用启动入口，裸机循环轮询 |
-| 串口所属网关 | ELF 架构、访问区间、Build ID 核对 | 自定义芯片传入端口 JSON |
+| 串口所属网关 | ELF 架构、访问区间、Build ID 核对 | 用 TOML 配置串口目标或沿用端口 JSON |
 
 应用调用 `Agent_PortStart`，端口初始化核心并把字节交给 `Agent_RxBytes`。核心通过 `Agent_PortSubmit` 交回完整编码帧。网关的 `agent_protocol.py` 是主机侧协议实现。板卡实现不要重复打包 COBS，也不要向同一数据流插入 printf。
+
+[agent_port.h](../../E18/code/core/agent_port.h) 保留启动和轮询入口。[agent.h](../../E18/code/core/agent.h) 提供会话与命令 API，仍可直接包含它来实现端口。[agent_hooks.h](../../E18/code/core/agent_hooks.h) 集中声明收发、内存、锁和身份的七个基础接口。[agent_config.h](../../E18/code/core/agent_config.h) 保存通用开关与帧长上限。直接映射地址的 MCU 可选用 [agent_memory.h](../../E18/code/core/agent_memory.h) 校验只读和可写区间。
 
 ## 先跑无需硬件的测试
 
@@ -25,6 +27,8 @@ ctest --test-dir build/host -C Debug --output-on-failure
 ```
 
 [port_smoke.c](../../E18/code/tests/port_smoke.c) 使用独立的模拟 RAM，覆盖分段 HELLO、ACK/CAPS、允许和拒绝的写入、6 秒会话超时及断链。它不验证真实收发时序。`template` 只为主机测试提供模拟实现，新板从下述脚本生成。
+
+安装网关测试依赖并准备原生 C 编译器后，执行 `python -m unittest tests.test_firmware_port tests.test_firmware_agent tests.test_linux_agent`。用例在临时目录中验证生成器、防覆盖、分片、非法访问、超时、触发去重、Flash、LOG、图像和 USB 背压。Linux 集成用例使用私有套接字或虚拟串口，在缺少相应平台时跳过。这些测试不要求预先编译 RT1064。
 
 ## 建立目标工程
 
@@ -78,13 +82,26 @@ RTOS 端口在调度器启动前创建任务，见 [RT1064](rt1064.txt)。启动
 | `Board_Allowed` | 检查整个区间，按 write 区分权限。先判断起点，再用 length ≤ end − address 防溢出。默认拒绝外设、保留区、无效别名和未授权内存 |
 | `Board_Read / Board_Write` | 只访问通过校验的 1、2、4 字节对齐标量。按目标端序传递原始字节。并发共享数据要解决原子性和缓存一致性 |
 
-轮询端口每次最多读取 128 字节。`Agent_Poll` 同时处理会话和采样。只有所有核心调用都来自一个执行上下文时才可保留空锁。中断只搬运数据，环形队列本身仍需同步。RTOS 可直接实现 `agent.h` 的 `Agent_Port*` 接口，用 `Agent_Process(ms)` 和 `Agent_SampleV2(ms, us)` 分离命令与采样，单一上下文调用 RX 解析器。参考端口中的调度、优先级、DWT 和 USB 包长均为板级选择。
+轮询端口每次最多读取 128 字节。`Agent_Poll` 同时处理会话和采样。只有所有核心调用都来自一个执行上下文时才可保留空锁。中断只搬运数据，环形队列本身仍需同步。RTOS 可直接实现 `agent_hooks.h` 的 `Agent_Port*` 接口，用 `Agent_Process(ms)` 和 `Agent_SampleV2(ms, us)` 分离命令与采样，单一上下文调用 RX 解析器。参考端口中的调度、优先级、DWT 和 USB 包长均为板级选择。
 
 ## 串口网关配置
 
 当前 v2 仅支持 32 位地址，单个有效载荷最多 480 字节。新目标须保留带 DWARF 的 ELF/AXF，在只读节中导出唯一的 `const uint8_t smartcar_build_id[16]`，内容非零，与握手完全一致。建议链接前对核心、所选端口、应用、链接脚本和构建配置计算稳定指纹，排除生成头本身。链接后确认符号未被优化，并单独计算最终 ELF 的 SHA-256。Build ID 用于匹配构建，不提供设备认证。
 
-复制端口内的 `gateway.json.example` 为 `gateway.json`。以下仅为格式示意，不能照抄地址。`arch` 取 ELF 的 e_machine 名称。`ram` 使用左闭右开的十六进制区间，互不重叠，范围不得超过 MCU 允许区间。Build ID 用 32 个小写十六进制字符，重编后同步。
+在真正打开串口的进程中选择一种配置。已有 TOML 可加入以下片段，地址必须依据目标工程的链接布局填写。这里用十六进制整数表示左闭右开区间。
+
+```toml
+[serial_target]
+arch = "EM_RISCV"
+ram = [[0x80000000, 0x80000100]]
+wake_cdc = false
+# 可选。固定固件版本时，换成目标 ELF 的非零构建标识
+# build_id = "0123456789abcdef0123456789abcdef"
+```
+
+用 `python -m smartcar_debug --config my_board.toml --no-browser` 加载。`wake_cdc` 默认开启，设为 `false` 可跳过额外的 DTR/RTS 唤醒。串口驱动打开端口时仍可能改变控制线。省略 `build_id` 时，正常的设备和索引匹配检查仍然有效。纯 Linux 同机程序通过注册表提供变量，无需配置串口目标。
+
+原有的 `SMARTCAR_PORT_PROFILE` 仍可读取 JSON。它与 `[serial_target]` 互斥，同时配置会在启动时被拒绝。复制端口内的 `gateway.json.example` 为 `gateway.json`。以下仅为格式示意，不能照抄地址。`arch` 取 ELF 的 e_machine 名称。`ram` 使用左闭右开的十六进制区间，互不重叠，范围不得超过 MCU 允许区间。Build ID 用 32 个小写十六进制字符，重编后同步。
 
 ```json
 {
@@ -100,7 +117,7 @@ python -m smartcar_debug --mode host --no-browser --data-dir ./_local/my_board
 ```
 
 - 在实际打开串口的 Host 或 Edge 进程设置，远程转发时放在 Edge。一个进程使用一份配置。多种芯片同时运行请隔离进程、端口和数据目录。变更后重新启动对应进程。
-- 未设置时使用 RT1064 的 RAM 范围以及专用 CDC 唤醒。自定义配置跳过额外的 DTR/RTS 翻转，串口驱动打开端口时仍可能改变控制线。切换回参考板前执行 `Remove-Item Env:SMARTCAR_PORT_PROFILE`。
+- 两种配置都未设置时使用 RT1064 的 RAM 范围和 CDC 唤醒。旧 JSON 兼容模式固定跳过额外的 DTR/RTS 翻转。切换至 TOML 或参考板默认配置前，在当前 PowerShell 窗口执行 `Remove-Item Env:SMARTCAR_PORT_PROFILE`。
 - 配置缺失、区间不合法或 Build ID 不一致会拒绝连接。变量访问和 Flash 参数表解码复用同一范围。白名单只约束地址，不能替代板端写保护、索引读写属性及 MCP 授权。
 - 这条路径使用现有串口 v2 数据流。若新增传输封装、CRC 或地址宽度，需另外验证网关传输实现。参考 [UART 原型](uart-mcu-port.md)、[SPI 原型](spi-mcu-port.md)、[AURIX 清单](aurix.txt) 和 [Edge 部署](orangepi-deploy-checklist.md)。
 
@@ -114,5 +131,16 @@ python -m smartcar_debug --mode host --no-browser --data-dir ./_local/my_board
 | `AGENT_ENABLE_LOG` | `agent_log.h` 中上下文、临界区、时钟与双队列接口，发送侧取出并确认，生成对应日志目录 | 分组和临时订阅并存、告警优先、重连不串会话 |
 | `AGENT_ENABLE_PARAM_FLASH` | 解除 `SMARTCAR_ENABLE_FLASH=0`，实现 `FlashStore_PortInit/Data/Write`，预留整擦除单元，启动时恢复一次 | 先模拟损坏和越界，再验证冷启动、构建不匹配、读回及失败处理 |
 | `AGENT_ENABLE_IMAGE` | 发布缓冲所有权、发送预算、`Agent_ImagePoll` | 发送完成后释放，控制流不被饥饿 |
+| `AGENT_ENABLE_TRIGGER` | 注册短回调，校验动作、联锁和投递容量 | 未注册时无能力位，拒绝重复、乱序与零编号，超时不自动重发 |
 
 模板有编译期保护。只在实现对应功能后修改新端口自己的保护条件和 `port.cmake`。新增不同协议能力时需要评审核心和网关。用板级分支改变现有线协议会破坏跨平台复用。
+
+## 应用触发与 Linux 示例
+
+触发默认关闭。需要时对库和应用统一定义 `AGENT_ENABLE_TRIGGER=1`，并在首次 HELLO 前调用 `Agent_SetTriggerHandler(handler, context)`。RT1064 应在 `Agent_PortStart()` 前注册。`Agent_Init` 和串口重连保留回调，传空指针可撤销。每个 HELLO 重置请求序号。
+
+回调签名为 `bool handler(uint8_t action, uint32_t request_id, void *context)`。只有注册后才报告扩展能力 bit 4。动作 1 表示请求启动，其他动作也需由应用和网关分别允许。仅在联锁有效且已将事件放进有界队列后返回 true，实际执行前还要复核联锁。ACK 只表示接收，不代表执行。拒绝会消耗该序号，超时后不要自动重发。串口协议本身不负责操作者鉴权。不要在回调中等待或直接控制电机。
+
+[Linux 示例](../../examples/linux/demo.c) 无执行器，触发只累计 `starts`。使用 `make -C examples/linux OUT=/tmp/smartcar-build` 可构建 C 演示程序。在装有网关依赖的 Linux 环境中，也可从仓库根目录运行 `PYTHONPATH=gateway python3 examples/linux/run_demo.py --port 0`，按终端显示的回环地址访问，Ctrl+C 退出。
+
+接入现有 Linux 程序时，编译 `core/agent.c` 与 [smartcar_linux.c](../../examples/linux/smartcar_linux.c)，用 `SC_READ_ONLY` 或 `SC_READ_WRITE` 显式注册每个标量。在同一线程调用 `SmartcarLinux_Open`、反复调用 `SmartcarLinux_Poll`，退出时调用 `SmartcarLinux_Close`。重新打开后应重新注册触发回调。Agent 与 Edge 使用相同有效 UID 和私有目录内的同一绝对套接字路径。线上地址由固定槽号生成，不传递进程指针。

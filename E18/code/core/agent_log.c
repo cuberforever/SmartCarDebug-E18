@@ -1,11 +1,9 @@
 #include "agent_log.h"
 
 #if AGENT_ENABLE_LOG
+#include "agent_codec.h"
 #include <stdarg.h>
 #include <stdio.h>
-#if AGENT_LOG_FROM_ISR
-#include <string.h>
-#endif
 
 #define LOG_SET_HEADER 8U
 #define LOG_RULE_SIZE 13U
@@ -31,16 +29,6 @@ static uint32_t sequence;
 static uint32_t last_ms[AGENT_LOG_CAPACITY];
 static uint64_t touched;
 static agent_log_stats_t stats;
-
-static uint16_t get16(const uint8_t *p)
-{
-    return (uint16_t)(p[0] | ((uint16_t)p[1] << 8U));
-}
-
-static uint32_t get32(const uint8_t *p)
-{
-    return get16(p) | ((uint32_t)get16(p + 2U) << 16U);
-}
 
 static uint32_t basename_key(const char *file)
 {
@@ -90,9 +78,9 @@ agent_status_t Agent_LogSet(const uint8_t *data, size_t size)
         return AGENT_STATUS_PAYLOAD_LENGTH;
     }
     rows = (size - LOG_SET_HEADER) / LOG_RULE_SIZE;
-    next = get32(data);
-    total = get16(data + 4U);
-    offset = get16(data + 6U);
+    next = agent_read_u32_le(data);
+    total = agent_read_u16_le(data + 4U);
+    offset = agent_read_u16_le(data + 6U);
     if (total > AGENT_LOG_CAPACITY)
     {
         return AGENT_STATUS_SUB_FULL;
@@ -114,7 +102,8 @@ agent_status_t Agent_LogSet(const uint8_t *data, size_t size)
     for (i = offset; i < offset + rows; ++i)
     {
         const uint8_t *p = data + LOG_SET_HEADER + (i - offset) * LOG_RULE_SIZE;
-        log_rule_t rule = {get32(p), get32(p + 4U), get16(p + 8U), get16(p + 10U), p[12] != 0U};
+        log_rule_t rule = {agent_read_u32_le(p), agent_read_u32_le(p + 4U),
+                           agent_read_u16_le(p + 8U), agent_read_u16_le(p + 10U), p[12] != 0U};
         if (!rule.line || !rule.id || p[12] > 1U)
         {
             return AGENT_STATUS_LENGTH;
@@ -291,6 +280,32 @@ bool Agent_LogRecordCurrent(const agent_log_record_t *record)
     current = record->ticket.revision == revision && active_count != 0U;
     Agent_PortUnlock();
     return current;
+}
+
+size_t Agent_LogNext(uint8_t *output, size_t capacity, bool alarm)
+{
+    unsigned budget;
+    agent_log_record_t record;
+    for (budget = 0U; budget < 16U && Agent_LogPortTake(&record, alarm); ++budget)
+    {
+        uint8_t data[19U + AGENT_LOG_BODY];
+        if (!Agent_LogRecordCurrent(&record))
+        {
+            continue;
+        }
+        agent_write_u32_le(data, record.ticket.generation);
+        agent_write_u32_le(data + 4U, record.sequence);
+        agent_write_u64_le(data + 8U, record.ticket.micros);
+        agent_write_u16_le(data + 16U, record.ticket.id);
+        data[18] = record.truncated;
+#if AGENT_LOG_FROM_ISR
+        Agent_LogRenderEvent(&record);
+#endif
+        memcpy(data + 19U, record.text, record.length);
+        return encode_payload(AGENT_CMD_LOG_EVENT, (uint16_t)record.sequence, data,
+                              19U + record.length, output, capacity);
+    }
+    return 0U;
 }
 
 void Agent_LogSent(unsigned count)

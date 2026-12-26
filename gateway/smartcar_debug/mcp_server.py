@@ -65,6 +65,8 @@ INVALID_PARAMS = -32602
 INTERNAL_ERROR = -32603
 
 INSTRUCTIONS = (
+    "触发指令由网关本机操作员短时解锁。MCP 不提供解锁、发车或触发工具，调参授权也不包含这些操作。"
+    "source_transport 为 local_socket 时使用自动注册的变量，不能绑定或同步 ELF，也没有 MCU 参数 Flash。"
     "SmartCar Debug MCP：通过网关 API 查询固件变量、实时值、LOG 与 P1 录制历史，并可为 AI 自己"
     "建立限时采样/LOG 订阅（固定 15 秒 TTL，需续约，退出自动释放；不改人工方案/持久 Watch）。"
     "用户明确要求管理共享组时，先 smartcar_list_groups，使用返回的 context 调用 "
@@ -79,11 +81,13 @@ INSTRUCTIONS = (
     "smartcar_control_device / smartcar_manage_firmware / smartcar_manage_scheme / "
     "smartcar_control_recording / smartcar_manage_retention / smartcar_archive_history / "
     "smartcar_export_history / smartcar_manage_annotation 提供。"
+    "固件 import_elf 可在设备离线时导入电脑。sync_edge 仅同步到当前选中且在线的远程 MCU，绑定前请核对构建标识。"
     "smartcar_organize_variables 可将匹配变量批量加入一个或多个分组合并追加标注标签，"
     "支持 dry_run 预览。"
     "变量标注工具 smartcar_search_annotations / smartcar_get_annotation 只读本地网关数据目录"
     "（与网关同一 --data-dir / data_dir）中的已保存标注；smartcar_suggest_annotation 只生成候选、"
-    "不落库、需人工确认。旧的 smartcar_annotate_variable 原型不注册；标注 CRUD、恢复和远端"
+    "不落库、需人工确认。候选使用本地规则。MCP 不启动云端标注任务，也不读取模型密钥。"
+    "旧的 smartcar_annotate_variable 原型不注册。标注 CRUD、恢复和远端"
     "香橙派标注库统一使用 smartcar_manage_annotation，覆盖受保护标注仍需要显式 force。"
 )
 

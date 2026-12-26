@@ -1082,7 +1082,19 @@ class SchemeSwitchTests(GatewayCase):
 
 
 class GroupContractTests(GatewayCase):
-    def test_retired_migration_cannot_replace_groups(self):
+    def test_explicit_versioned_migration_only_into_empty_scheme(self):
+        initial = self.activate("共享方案")
+        group = self.group("local-1", "插件本地组", {self.key: 2})
+        applied = self.ok_change(action="groups_migrate", groups=[group],
+                                 base_groups_revision=initial["groups_revision"])
+        self.assertEqual(self.current(), {self.key: 2})
+        self.assertEqual(applied["groups_revision"], initial["groups_revision"] + 1)
+        for revision in (initial["groups_revision"], applied["groups_revision"]):
+            rejected = self.change(action="groups_migrate", groups=[], base_groups_revision=revision)
+            self.assertEqual(rejected.status_code, 409, rejected.text)
+            self.assertEqual(self.snapshot()["schemes"], applied["schemes"])
+
+    def test_unversioned_migration_cannot_replace_groups(self):
         self.activate("当前方案")
         before = self.client.get("/api/v1/workspace").json()
         response = self.change(action="groups_migrate", groups=[

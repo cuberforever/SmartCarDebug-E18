@@ -1,6 +1,9 @@
 #include "app_dsp.h"
 
-#include "arm_math.h"
+/* Keep the board's FFT/FIR wrapper independent of unrelated DSP intrinsics. */
+#include "dsp/complex_math_functions.h"
+#include "dsp/filtering_functions.h"
+#include "dsp/transform_functions.h"
 
 #define APP_DSP_FFT_LENGTH 256U
 #define APP_DSP_FFT_BINS   (APP_DSP_FFT_LENGTH / 2U)

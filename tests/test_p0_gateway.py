@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "gateway") not in sys.path:
     sys.path.insert(0, str(ROOT / "gateway"))
 
+from smartcar_debug import __version__  # noqa: E402
 from smartcar_debug.app import create_app  # noqa: E402
 from smartcar_debug.preflight import check_settings  # noqa: E402
 from smartcar_debug.settings import Settings  # noqa: E402
@@ -198,7 +199,7 @@ class ConnectivityFieldTests(unittest.TestCase):
             with TestClient(app) as client:
                 payload = client.get("/api/v1/health").json()
                 self.assertTrue(payload["instance_id"])
-                self.assertEqual(payload["version"], "1.0.0")
+                self.assertEqual(payload["version"], __version__)
                 self.assertIn("config_path", payload)
                 self.assertIn("tls", payload)
                 self.assertIn("remote_ca", payload)

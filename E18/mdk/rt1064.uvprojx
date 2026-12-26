@@ -16,7 +16,7 @@
         <TargetCommonOption>
           <Device>MIMXRT1064DVL6A</Device>
           <Vendor>NXP</Vendor>
-          <PackID>NXP.MIMXRT1064_DFP.15.0.0</PackID>
+          <PackID>NXP.MIMXRT1064_DFP.15.1.0</PackID>
           <PackURL>https://mcuxpresso.nxp.com/cmsis_pack/repo/</PackURL>
           <Cpu>IRAM(0x20000000,0x020000) IRAM2(0x00000000,0x020000) IROM(0x70000000,0x400000) XRAM(0x20200000,0x0c0000) CPUTYPE("Cortex-M7") FPU3(DFPU) CLOCK(12000000) ELITTLE</Cpu>
           <FlashUtilSpec></FlashUtilSpec>
@@ -70,13 +70,13 @@
             <nStopU2X>0</nStopU2X>
           </BeforeCompile>
           <BeforeMake>
-            <RunUserProg1>0</RunUserProg1>
+            <RunUserProg1>1</RunUserProg1>
             <RunUserProg2>0</RunUserProg2>
-            <UserProg1Name></UserProg1Name>
+            <UserProg1Name>powershell -NoProfile -ExecutionPolicy Bypass -File "..\tools\update-build-id.ps1" -ProjectFormat MDK</UserProg1Name>
             <UserProg2Name></UserProg2Name>
             <UserProg1Dos16Mode>0</UserProg1Dos16Mode>
             <UserProg2Dos16Mode>0</UserProg2Dos16Mode>
-            <nStopB1X>0</nStopB1X>
+            <nStopB1X>2</nStopB1X>
             <nStopB2X>0</nStopB2X>
           </BeforeMake>
           <AfterMake>
@@ -448,6 +448,61 @@
               <FileName>agent.h</FileName>
               <FileType>5</FileType>
               <FilePath>..\code\core\agent.h</FilePath>
+            </File>
+            <File>
+              <FileName>agent_config.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\code\core\agent_config.h</FilePath>
+            </File>
+            <File>
+              <FileName>agent_port.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\code\core\agent_port.h</FilePath>
+            </File>
+            <File>
+              <FileName>agent_hooks.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\code\core\agent_hooks.h</FilePath>
+            </File>
+            <File>
+              <FileName>agent_codec.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\code\core\agent_codec.h</FilePath>
+            </File>
+            <File>
+              <FileName>agent_memory.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\code\core\agent_memory.h</FilePath>
+            </File>
+            <File>
+              <FileName>agent_log.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\code\core\agent_log.h</FilePath>
+            </File>
+            <File>
+              <FileName>agent_log.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\code\core\agent_log.c</FilePath>
+            </File>
+            <File>
+              <FileName>agent_image.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\code\core\agent_image.h</FilePath>
+            </File>
+            <File>
+              <FileName>agent_image.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\code\core\agent_image.c</FilePath>
+            </File>
+            <File>
+              <FileName>agent_port_rt1064.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\code\port\rt1064\agent_port_rt1064.h</FilePath>
+            </File>
+            <File>
+              <FileName>smartcar_build_id.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\code\smartcar_build_id.h</FilePath>
             </File>
             <File>
               <FileName>agent.c</FileName>
@@ -2298,6 +2353,16 @@
               <FileName>arm_fir_init_f32.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\cmsis_dsp\source\FilteringFunctions\arm_fir_init_f32.c</FilePath>
+            </File>
+            <File>
+              <FileName>arm_quaternion_product_single_f32.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\cmsis_dsp\source\QuaternionMathFunctions\arm_quaternion_product_single_f32.c</FilePath>
+            </File>
+            <File>
+              <FileName>arm_quaternion_normalize_f32.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\cmsis_dsp\source\QuaternionMathFunctions\arm_quaternion_normalize_f32.c</FilePath>
             </File>
           </Files>
         </Group>

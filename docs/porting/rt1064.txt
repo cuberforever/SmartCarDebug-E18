@@ -12,19 +12,26 @@ SMARTCAR_PYTHON。可以把最后一个变量指向虚拟环境的 python.exe。
 1. user/src/main.c 完成板级时钟和 GPIO 初始化后调用 Agent_PortStart()。
 2. code/port/rt1064/agent_port.c 调用 Agent_Init，按配置恢复持久参数，
    初始化 app_usb、发送队列和工作任务。启动失败进入 fatal_blink。
-3. 调度器启动后，usb_task 独占 RX 和解析器，任务优先级 4，栈深 4096 个
-   StackType_t。发现断链或接收溢出时重置会话。控制队列空间不足时暂停 RX。
+3. 调度器启动后，command_task 独占 RX 和解析器，优先级 4，默认栈深 4096 个
+   StackType_t。每次取最多 64 字节，逐帧检查控制队列余量。短时背压保留未消费
+   字节，链路切换或溢出时丢弃残帧并重新握手。静态队列容量、超时及栈深定义在
+   code/port/rt1064/agent_port_rt1064.h。业务层继续只调用 Agent_PortStart。
 4. sample_task 优先级 5，每 tick 调度一次。当前 FreeRTOSConfig.h 为 1000 Hz，
    CPU 600 MHz。DWT CYCCNT 提供微秒计时。换主频或 tick 时重新验证换算及回绕。
 5. tx_task 优先级 3，USB 一次最多提交 511 字节，超时 10 ms。切勿向同一 CDC
    端口输出非协议文本。LOG 的 ISR 路径需遵守 FreeRTOS 中断优先级约束。
-6. 参考工程启用统计、LOG 和参数 Flash，未启用图像。AGENT_ENABLE_* 的定义
-   来自 csolution 和 cproject，库与业务必须使用一致的宏。
+6. CMSIS 参考工程启用统计、LOG 和参数 Flash，未启用图像和应用触发。各编译
+   单元的 AGENT_ENABLE_* 宏必须一致。需要触发时按移植指南先实现应用联锁和
+   非阻塞事件投递，再启用 AGENT_ENABLE_TRIGGER 并在启动前注册回调。
+7. 默认任务每 10 ms 生成模拟角速度，更新 imu_gyro_dps、imu_q 和三个姿态角。
+   切换回原 FFT/FIR 演示，在 csolution 的目标 define 下加入
+   - E18_DEMO_IMU: '0'
+   再全量编译。两种配置都已在隔离工程中通过 CMSIS 构建和两处 LOG 的目录校验。
 
 地址与持久化
 
   Agent_PortMemoryAllowed 对读写均允许 [0x20000000, 0x20070000) 和
-  [0x20200000, 0x20280000)。网关 chip_profile.py 的 RT1064 默认值与此对应。
+  [0x20200000, 0x20280000)。网关 target.py 的 RT1064 默认值与此对应。
   端口按 1/2/4 字节对齐访问。不要把这些窗口直接套到另一颗芯片。
 
   code/port/rt1064/flash_store_rt1064_layout.h 与 mdk/scf 下的 scatter 文件
@@ -55,6 +62,22 @@ SMARTCAR_PYTHON。可以把最后一个变量指向虚拟环境的 python.exe。
   两个 SHA-256 必须相同。设备握手的 build_id 还须与实际导入的 ELF 和
   日志目录一致。构建或模拟测试通过不代表板上固件已经更新。
 
-移植入口见 README.md 和 AI.md。当前 RT1064 实测构建入口为 CMSIS，
+µVision 独立构建
+
+  ./E18/tools/build.ps1 -UV4 "D:\Keil_v5\UV4\UV4.exe"
+
+  替换为本机路径。输出为 E18/mdk/Objects/rt1064.axf，原始日志在
+  E18/mdk/build-mdk.log。工程以 uvprojx 和 scatter 文件生成自己的构建标识，
+  与 CMSIS 的编译定义、工程输入和身份分开。µVision 默认未启用参数 Flash、
+  统计或 LOG，不生成 CMSIS 的 LOG 目录。两种构建共用一个生成头，不要在同一
+  工程目录并行构建。切换时全量重建，避免沿用上一次的构建身份。
+
+  本轮 µVision 使用 AC6 6.19 编译，原生链接阶段在 mc_w.l 报 L6907E。脚本仅当
+  6.19 返回唯一的 mc_w.l 或 c_wu.l 选择脚本 L6907E，并且 .lnp 和所列对象
+  均为本次新生成时，才使用 6.24 的 armlink 重链。保留原始失败日志，最终还要
+  看到 Build ID verified 和 uVision firmware verified。其他错误会直接停止。
+  直接点击 µVision 构建不经过该回退流程。上述验证均未烧录或连接实物。
+
+移植入口见 README.md 和 AI.md。推荐用 CMSIS 完成含 LOG 的参考工程构建，
 port.cmake 只列出库端口依赖。外部 CMake 工程仍需提供 SDK、生成头、
 FreeRTOS、链接布局和构建身份生成步骤。

@@ -4,8 +4,9 @@ This file is deliberately self-contained: it uses only temporary data dirs,
 local loopback HTTP and in-process mocks.  It never opens a serial port, talks
 to an Orange Pi, records from a real MCU, or writes to a real vehicle/board.
 
-Covered regressions include per-variable freshness and the following cases.
+Covered third-round findings (see docs/第三轮修复验收.md):
 
+1. Per-variable timestamps in ``/api/v1/latest`` and ``smartcar_read_values``.
 3. A runtime low-disk stop that drops 10 samples must not look like a clean
    completed recording.
 4. Inverted ``from_ms``/``to_ms`` ranges on sessions/events/params (and the
@@ -59,7 +60,6 @@ from smartcar_debug.mcp_tools import (  # noqa: E402
     GatewayClient,
     GatewayHttpError,
     McpToolkit,
-    ToolError,
 )
 from smartcar_debug.recording import Recorder, Segment  # noqa: E402
 from smartcar_debug.remote import RemoteTransport  # noqa: E402
@@ -140,34 +140,6 @@ def host_gateway(**overrides):
         temp.cleanup()
 
 
-def make_toolkit(client_or_gateway, folder: Path, **kwargs) -> McpToolkit:
-    gateway = client_or_gateway if isinstance(client_or_gateway, GatewayClient) \
-        else TestClientGateway(client_or_gateway)
-    options = {
-        "client_id": "round3-regression",
-        "audit_path": str(folder / "audit.jsonl"),
-    }
-    options.update(kwargs)
-    return McpToolkit(gateway, **options)
-
-
-@contextlib.contextmanager
-def mcp_toolkit(client_or_gateway, folder: Path, **kwargs):
-    toolkit = make_toolkit(client_or_gateway, folder, **kwargs)
-    try:
-        yield toolkit
-    finally:
-        try:
-            toolkit.close()
-        except Exception:  # noqa: BLE001 - cleanup only
-            pass
-
-
-def device_map(toolkit: McpToolkit) -> dict[str, dict]:
-    result = toolkit.call_tool("smartcar_list_devices", {})
-    return {item["device_id"]: item for item in result["devices"]}
-
-
 def variable_map(toolkit: McpToolkit, device_id: str) -> dict[str, dict]:
     result = toolkit.call_tool("smartcar_search_variables", {
         "device_id": device_id, "limit": 50})
@@ -178,10 +150,6 @@ def latest_entry(client: TestClient, device_id: str) -> dict:
     response = client.get("/api/v1/latest")
     assert response.status_code == 200, response.text
     return response.json().get(device_id) or {}
-
-
-def subscribe(toolkit: McpToolkit, device_id: str, periods: dict[str, int]) -> None:
-    toolkit.call_tool("smartcar_subscribe", {"device_id": device_id, "variables": dict(periods)})
 
 
 def wait_per_key(client: TestClient, device_id: str, keys, *, timeout: float = 8.0) -> dict:
@@ -202,31 +170,24 @@ def wait_per_key(client: TestClient, device_id: str, keys, *, timeout: float = 8
     return wait_for(check, timeout=timeout, message=f"per-key samples for {keys}")
 
 
+# ---------------------------------------------------------------------------
+# 1. Per-key freshness in /latest and MCP reads
+# ---------------------------------------------------------------------------
+
+
 class LatestPerKeyFreshnessTests(unittest.TestCase):
-    """Round-3 finding 1: per-variable timestamps."""
-
-    def _two_speed_case(self, *, slow_period=1000, fast_period=5, max_age=450):
-        """Start Host demo with one fast and one slow subscribed variable."""
-
+    def test_latest_reports_per_key_timestamps_and_distinguishes_slow_from_fast(self):
         stack = contextlib.ExitStack()
         self.addCleanup(stack.close)
-        app, client, folder = stack.enter_context(host_gateway())
-        toolkit = stack.enter_context(mcp_toolkit(client, folder))
-        devices = device_map(toolkit)
-        device = devices["demo-a"]
+        _, client, _ = stack.enter_context(host_gateway())
+        toolkit = McpToolkit(TestClientGateway(client), client_id="round3-regression")
+        stack.callback(toolkit.close)
         names = variable_map(toolkit, "demo-a")
         fast_key = names["a"]["key"]
         slow_key = names["speed"]["key"]
-        subscribe(toolkit, "demo-a", {fast_key: fast_period, slow_key: slow_period})
+        toolkit.call_tool("smartcar_subscribe", {
+            "device_id": "demo-a", "variables": {fast_key: 5, slow_key: 1000}})
         entry = wait_per_key(client, "demo-a", [fast_key, slow_key])
-        return dict(app=app, client=client, folder=folder, toolkit=toolkit,
-                    device=device, fast_key=fast_key, slow_key=slow_key,
-                    entry=entry, max_age=max_age)
-
-    def test_latest_reports_per_key_timestamps_and_distinguishes_slow_from_fast(self):
-        ctx = self._two_speed_case()
-        client, fast_key, slow_key = ctx["client"], ctx["fast_key"], ctx["slow_key"]
-        entry = ctx["entry"]
         per = entry["per_key"]
         self.assertEqual(set(per), set(entry["values"]))
         self.assertEqual(set(entry["values"]), {fast_key, slow_key})
@@ -252,7 +213,7 @@ class LatestPerKeyFreshnessTests(unittest.TestCase):
         # Let the slow key age past the threshold while the fast key keeps the
         # device-level age fresh.  This is the exact old blind spot: the device
         # is "fresh" but the target key's cached value is stale.
-        max_age = ctx["max_age"]
+        max_age = 450
 
         def slow_is_stale_but_device_fresh():
             latest = latest_entry(client, "demo-a")
@@ -273,6 +234,25 @@ class LatestPerKeyFreshnessTests(unittest.TestCase):
                             if item["device_id"] == "demo-a")
         self.assertEqual(device_state["sample_state"], "fresh")
 
+        self.assertEqual(latest["session_id"], device_state["session_id"])
+        self.assertEqual(latest["generation"], device_state["generation"])
+
+        # The next slow sample can arrive between the HTTP and MCP requests.
+        def mixed_age_read():
+            data = toolkit.call_tool("smartcar_read_values", {
+                "device_id": "demo-a", "keys": [fast_key, slow_key]})["devices"][0]
+            if data["per_key"][slow_key]["age_ms"] > max_age:
+                return data
+
+        data = wait_for(mixed_age_read, message="MCP read with a slow sample")
+        self.assertFalse(data["stale"])
+        self.assertLess(data["per_key"][fast_key]["age_ms"], max_age)
+        self.assertEqual(data["per_key"][slow_key]["session_id"], latest["session_id"])
+
+
+# ---------------------------------------------------------------------------
+# 3. Runtime low-disk stop: 10 dropped samples are never a clean completed run
+# ---------------------------------------------------------------------------
 
 
 def _recording_variable(key):

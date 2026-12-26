@@ -1,0 +1,32 @@
+# One Linux board, one Edge process, one paired address, two device entries.
+# Copy to /etc/smartcar-debug/edge.toml and use smartcar-debug.service.
+mode = "edge"
+name = "一号车"
+edge_id = "car-01"
+two_devices = true
+serial_port = "/dev/serial/by-id/REPLACE_WITH_ACTUAL_DEVICE"
+baud = 115200
+local_socket = "/run/smartcar-debug/agent.sock"
+data_dir = "/var/lib/smartcar-debug"
+
+# Only the application owns the vehicle's control channel. Give Edge a
+# separate debug serial port. The application exposes a private Unix socket.
+edge_web = "panel"
+panel_target = "linux" # or "mcu". Independent of PC device selection.
+trigger_enabled = false
+
+# Replace loopback with the board's LAN address for remote debugging.
+# Use a trusted certificate covering that address and 127.0.0.1 for the panel.
+listen = "127.0.0.1"
+port = 8765
+# tls_cert = "/etc/smartcar-debug/car-01.crt"
+# tls_key = "/etc/smartcar-debug/car-01.key"
+
+[pairing]
+# pc-host = "<64 lowercase hexadecimal characters of the token SHA-256>"
+
+[trigger_actions]
+1 = "发车"
+
+# Optional [serial_target] memory policy applies only to the MCU.
+# See edge.toml.example for supported settings.

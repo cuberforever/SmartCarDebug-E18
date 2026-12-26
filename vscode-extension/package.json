@@ -1,8 +1,8 @@
 {
   "name": "elf-address-viewer",
-  "displayName": "ELF Address Viewer + RT1064 Agent",
-  "description": "Browse ELF addresses and debug RT1064 through the SmartCar gateway.",
-  "version": "1.5.10",
+  "displayName": "SmartCar · 设备调试与 ELF 地址",
+  "description": "通过 SmartCar 网关调试本机和远程设备，查看 ELF 地址、日志与监听方案，使用 AI 补全变量标注。",
+  "version": "1.8.0",
   "publisher": "local-dev",
   "engines": {
     "vscode": "^1.85.0"
@@ -13,6 +13,8 @@
   "activationEvents": [
     "onLanguage:c",
     "onLanguage:cpp",
+    "workspaceContains:**/*.{uvproj,uvprojx,uvmpw}",
+    "workspaceContains:**/*.{csolution,cproject}.{yml,yaml}",
     "onView:smartcar.debug",
     "onView:smartcar.watch"
   ],
@@ -43,23 +45,32 @@
       },
       {
         "command": "elfAddress.loadIndex",
-        "title": "ELF Address Viewer: Load ELF/AXF or Address Index"
+        "title": "ELF: 打开 ELF、AXF 或地址索引"
+      },
+      {
+        "command": "elfAddress.inspectArtifact",
+        "title": "ELF: 离线查看 ELF、AXF 或地址索引"
+      },
+      {
+        "command": "elfAddress.useDeviceIndex",
+        "title": "ELF: 恢复当前设备的源码索引",
+        "enablement": "smartcar.hasDeviceIndex"
       },
       {
         "command": "elfAddress.selectVariable",
-        "title": "ELF Address Viewer: Find Addressable Variable"
+        "title": "ELF: 搜索变量并跳转到源码"
       },
       {
         "command": "elfAddress.copyAtCursor",
-        "title": "Copy ELF Address at Cursor"
+        "title": "ELF: 复制光标处的变量地址"
       },
       {
         "command": "elfAddress.copyAddress",
-        "title": "Copy ELF Address"
+        "title": "ELF: 复制变量地址"
       },
       {
         "command": "elfAddress.openDeclaration",
-        "title": "ELF Address Viewer: Open Addresses on Declaration"
+        "title": "ELF: 查看声明处的变量地址"
       },
       {
         "command": "rt1064Agent.gateway.open",
@@ -67,26 +78,43 @@
         "icon": "$(link-external)"
       },
       {
+        "command": "rt1064Agent.gateway.openDrive",
+        "title": "SmartCar: 打开本机触屏控制页",
+        "icon": "$(link-external)",
+        "enablement": "smartcar.triggers"
+      },
+      {
         "command": "rt1064Agent.gateway.connect",
-        "title": "SmartCar: 连接本地设备",
+        "title": "SmartCar: 扫描并连接本机串口",
         "icon": "$(plug)"
       },
       {
         "command": "rt1064Agent.gateway.portMenu",
-        "title": "SmartCar: 管理网关串口"
+        "title": "SmartCar: 管理设备连接"
       },
       {
         "command": "rt1064Agent.gateway.disconnect",
-        "title": "SmartCar: 断开网关设备"
+        "title": "SmartCar: 断开当前设备"
       },
       {
         "command": "rt1064Agent.gateway.select",
-        "title": "SmartCar: 切换网关设备",
+        "title": "SmartCar: 切换或重连设备",
         "icon": "$(list-selection)"
       },
       {
         "command": "rt1064Agent.gateway.joinEdge",
         "title": "SmartCar: 加入远程车端"
+      },
+      {
+        "command": "rt1064Agent.gateway.importLatest",
+        "title": "SmartCar: 导入最新编译产物",
+        "icon": "$(file-binary)",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "rt1064Agent.gateway.configureBuildImport",
+        "title": "SmartCar: 编译后导入设置…",
+        "enablement": "isWorkspaceTrusted"
       },
       {
         "command": "rt1064Agent.gateway.import",
@@ -95,26 +123,39 @@
       },
       {
         "command": "rt1064Agent.gateway.bindIndex",
-        "title": "SmartCar: 绑定已导入的固件索引"
+        "title": "SmartCar: 绑定已导入的固件索引",
+        "enablement": "!smartcar.registeredDevice"
       },
       {
         "command": "rt1064Agent.gateway.add",
-        "title": "SmartCar: 添加网关 Watch",
+        "title": "SmartCar: 添加临时变量监听",
         "icon": "$(add)"
       },
       {
         "command": "rt1064Agent.gateway.addAtCursor",
-        "title": "SmartCar: 添加光标变量到网关 Watch",
+        "title": "SmartCar: 临时监听光标处的变量",
         "icon": "$(radio-tower)"
       },
       {
+        "command": "rt1064Agent.gateway.generateAnnotation",
+        "title": "SmartCar: AI 标注光标处的变量"
+      },
+      {
+        "command": "rt1064Agent.gateway.generateAnnotations",
+        "title": "SmartCar: AI 批量补全变量标注…"
+      },
+      {
+        "command": "rt1064Agent.gateway.annotationJobs",
+        "title": "SmartCar: 查看或撤销 AI 标注任务…"
+      },
+      {
         "command": "rt1064Agent.gateway.remove",
-        "title": "SmartCar: 移出网关 Watch",
+        "title": "SmartCar: 移除变量监听",
         "icon": "$(close)"
       },
       {
         "command": "rt1064Agent.gateway.period",
-        "title": "SmartCar: 修改网关采样周期",
+        "title": "SmartCar: 修改采样周期",
         "icon": "$(clock)"
       },
       {
@@ -124,32 +165,32 @@
       },
       {
         "command": "rt1064Agent.gateway.logImport",
-        "title": "网关: 导入日志目录"
+        "title": "SmartCar: 导入日志目录"
       },
       {
         "command": "rt1064Agent.gateway.logSelect",
-        "title": "网关: 选择日志调用点"
+        "title": "SmartCar: 选择临时监听的 LOG 调用点"
       },
       {
         "command": "rt1064Agent.gateway.schemes",
-        "title": "网关: 管理监看方案",
+        "title": "SmartCar: 管理监听方案与分组",
         "icon": "$(list-selection)"
       },
       {
         "command": "rt1064Agent.gateway.logAtCursor",
-        "title": "网关: 订阅光标所在 LOG"
+        "title": "SmartCar: 切换光标处的 LOG 监听"
       },
       {
         "command": "rt1064Agent.gateway.logShow",
-        "title": "网关: 打开 MCU 日志"
+        "title": "SmartCar: 打开日志输出"
       },
       {
         "command": "rt1064Agent.gateway.logFilter",
-        "title": "网关: 筛选 MCU 日志"
+        "title": "SmartCar: 筛选日志输出"
       },
       {
         "command": "rt1064Agent.gateway.logStop",
-        "title": "网关: 关闭临时日志订阅"
+        "title": "SmartCar: 停止临时日志监听"
       }
     ],
     "viewsContainers": {
@@ -201,36 +242,99 @@
         {
           "command": "rt1064Agent.gateway.period",
           "when": "false"
+        },
+        {
+          "command": "rt1064Agent.gateway.openDrive",
+          "when": "smartcar.triggers"
+        },
+        {
+          "command": "elfAddress.useDeviceIndex",
+          "when": "smartcar.hasDeviceIndex"
         }
       ],
       "view/title": [
         {
-          "command": "rt1064Agent.gateway.select",
-          "when": "view == smartcar.debug",
-          "group": "navigation@2"
+          "command": "rt1064Agent.gateway.generateAnnotations",
+          "when": "(view == smartcar.debug || view == smartcar.watch) && smartcar.annotationAI",
+          "group": "2_annotations@1"
         },
         {
-          "command": "rt1064Agent.gateway.import",
-          "when": "view == smartcar.debug",
-          "group": "navigation@3"
+          "command": "rt1064Agent.gateway.annotationJobs",
+          "when": "(view == smartcar.debug || view == smartcar.watch) && smartcar.annotationAI",
+          "group": "2_annotations@2"
         },
         {
           "command": "rt1064Agent.gateway.add",
-          "when": "view == smartcar.debug",
-          "group": "navigation@4"
+          "when": "view == smartcar.debug || view == smartcar.watch",
+          "group": "navigation@1"
         },
         {
           "command": "rt1064Agent.gateway.schemes",
           "when": "view == smartcar.debug",
-          "group": "navigation@6"
+          "group": "navigation@2"
         },
         {
           "command": "rt1064Agent.gateway.open",
           "when": "view == smartcar.debug",
-          "group": "navigation@7"
+          "group": "navigation@3"
+        },
+        {
+          "command": "rt1064Agent.gateway.select",
+          "when": "view == smartcar.debug",
+          "group": "1_device@1"
+        },
+        {
+          "command": "rt1064Agent.gateway.importLatest",
+          "when": "view == smartcar.debug && !smartcar.registeredDevice",
+          "group": "1_device@2"
+        },
+        {
+          "command": "rt1064Agent.gateway.import",
+          "when": "view == smartcar.debug",
+          "group": "1_device@3"
+        },
+        {
+          "command": "rt1064Agent.gateway.bindIndex",
+          "when": "view == smartcar.debug && !smartcar.registeredDevice",
+          "group": "1_device@4"
+        },
+        {
+          "command": "rt1064Agent.gateway.openDrive",
+          "when": "view == smartcar.debug && smartcar.triggers",
+          "group": "2_web@1"
+        },
+        {
+          "command": "rt1064Agent.gateway.logSelect",
+          "when": "view == smartcar.watch",
+          "group": "1_logs@1"
+        },
+        {
+          "command": "rt1064Agent.gateway.logShow",
+          "when": "view == smartcar.watch",
+          "group": "1_logs@2"
+        },
+        {
+          "command": "elfAddress.inspectArtifact",
+          "when": "view == smartcar.debug",
+          "group": "1_device@5"
+        },
+        {
+          "command": "elfAddress.useDeviceIndex",
+          "when": "view == smartcar.debug && smartcar.hasDeviceIndex",
+          "group": "1_device@6"
+        },
+        {
+          "command": "rt1064Agent.gateway.configureBuildImport",
+          "when": "view == smartcar.debug && !smartcar.registeredDevice",
+          "group": "1_device@7"
         }
       ],
       "editor/context": [
+        {
+          "command": "rt1064Agent.gateway.generateAnnotation",
+          "when": "(editorLangId == c || editorLangId == cpp) && smartcar.annotationAI",
+          "group": "navigation@97"
+        },
         {
           "command": "elfAddress.copyAtCursor",
           "when": "editorLangId == c || editorLangId == cpp",
@@ -249,12 +353,34 @@
       ]
     },
     "configuration": {
-      "title": "ELF Address Viewer",
+      "title": "SmartCar",
       "properties": {
+        "elfAddress.importAfterBuild": {
+          "type": "string",
+          "scope": "resource",
+          "enum": [
+            "ask",
+            "auto",
+            "off"
+          ],
+          "enumDescriptions": [
+            "检测到新的 ELF 或 AXF 后提示，确认后再导入。",
+            "自动导入到电脑 Host，车端同步和设备绑定仍需确认。",
+            "关闭编译后检测，仍可手动导入最新产物或选择文件。"
+          ],
+          "default": "ask",
+          "description": "在受信任的工作区检测编译产物更新。可为每个工作区文件夹分别设置。"
+        },
+        "elfAddress.buildArtifact": {
+          "type": "string",
+          "scope": "resource",
+          "default": "",
+          "description": "指定当前工作区文件夹内的 ELF 或 AXF。留空自动查找，多个目标可用相对路径固定产物，例如 Objects/vehicle.axf。支持 ${workspaceFolder}。"
+        },
         "elfAddress.agentPythonPath": {
           "type": "string",
           "default": "python",
-          "description": "本机网关的 Python 解释器，需安装 smartcar-debug。留用默认值时自动查找。"
+          "description": "本机网关与 MCP 的 Python 3.11+ 解释器。自动查找已激活的虚拟环境、可信工作区的 .venv 和系统 Python。可指定命令或路径，支持 ~ 和 ${workspaceFolder}。"
         },
         "elfAddress.gatewayPeriodMs": {
           "type": "integer",
@@ -268,14 +394,18 @@
           "default": 8765,
           "minimum": 1024,
           "maximum": 65535,
-          "description": "Loopback port for the shared SmartCar Host gateway."
+          "description": "本机 SmartCar Host 的回环端口，网页和插件共享同一工作区。"
         },
         "elfAddress.gatewayConfig": {
           "type": "string",
           "default": "",
-          "description": "可选：启动或复用本机 Host 时使用的 TOML 配置文件路径。留空使用默认配置；相对路径按工作区解析。修改后需要明确重启 Host，插件不会结束其他进程。"
+          "description": "本机 Host 的 TOML 配置文件，支持绝对路径、工作区相对路径、~ 和 ${workspaceFolder}。更新后请重启 Host，插件会保留已运行的进程。"
         }
       }
     }
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "test:webview": "node test/webview-smoke.js"
   }
 }

@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import socket
 import sys
 from urllib.error import URLError
 from urllib.request import urlopen
@@ -12,6 +13,20 @@ from .app import SERVICE, create_app
 from .settings import Settings
 
 
+def serve(app, settings):
+    options = dict(host=settings.listen, port=settings.port, proxy_headers=False,
+                   ssl_certfile=settings.tls_cert or None, ssl_keyfile=settings.tls_key or None)
+    if settings.web_ui != "panel" or settings.listen in {"127.0.0.1", "::1", "localhost", "0.0.0.0", "::"}:
+        return uvicorn.run(app, **options)
+    # A board can bind its LAN interface without exposing every interface.
+    # The touchscreen then has a same-port, same-TLS loopback listener. Both
+    # listeners must share the same ASGI lifetime, device and unlock state.
+    family = socket.AF_INET6 if ":" in settings.listen else socket.AF_INET
+    with socket.create_server((settings.listen, settings.port), family=family) as network:
+        with socket.create_server(("127.0.0.1", settings.port)) as panel:
+            return uvicorn.Server(uvicorn.Config(app, **options)).run(sockets=[network, panel])
+
+
 def main():
     args = argparse.ArgumentParser(prog="smartcar_debug")
     args.add_argument("--mode", choices=["host", "edge"])
@@ -20,6 +35,8 @@ def main():
     args.add_argument("--port", type=int)
     args.add_argument("--name")
     args.add_argument("--edge-id")
+    args.add_argument("--edge-web", choices=["panel", "off", "full"],
+                      help="Edge 网页入口，默认仅本机触屏，off 关闭网页，full 兼容旧工作台")
     args.add_argument("--data-dir")
     args.add_argument("--demo", action="store_true", default=None)
     args.add_argument("--no-browser", action="store_true")
@@ -74,8 +91,9 @@ def main():
 
         threading.Thread(target=open_when_ready, daemon=True).start()
     try:
-        uvicorn.run(app, host=settings.listen, port=settings.port,
-                    ssl_certfile=settings.tls_cert or None, ssl_keyfile=settings.tls_key or None)
+        serve(app, settings)
+    except OSError as exc:
+        args.error(f"无法监听 {url} 或同端口的本机触屏，请核对网卡和端口：{exc}")
     except SystemExit:
         print(f"无法监听 {url}，请检查现有网关或端口占用。", file=sys.stderr)
         raise

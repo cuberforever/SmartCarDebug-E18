@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <title>发车面板 · SmartCar</title>
+  <link rel="stylesheet" href="./drive.css?v=3">
+  <script type="module" src="./drive-entry.js?v=1"></script>
+</head>
+<body data-page="drive" data-kiosk>
+  <main>
+    <section id="drive" aria-labelledby="drive-heading" data-state="inactive">
+      <header class="drive-header">
+        <span class="drive-brand" lang="en">SmartCar</span>
+        <h2 id="drive-heading" tabindex="-1">发车面板</h2>
+        <button id="drive-refresh" type="button"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6m2-12v6h-6"/></svg>核对设备</button>
+      </header>
+      <div class="drive-body">
+        <div class="drive-identity">
+          <div class="drive-target-name"><span id="drive-link">未连接</span><strong id="drive-target">核对设备中…</strong></div>
+          <dl><div><dt>设备 ID</dt><dd id="drive-id">—</dd></div><div><dt>固件</dt><dd id="drive-build">—</dd></div></dl>
+        </div>
+        <div class="drive-console">
+          <div class="drive-status">
+            <strong id="drive-state">已锁定</strong>
+            <label id="drive-actions" hidden>选择指令<select id="drive-action"></select></label>
+            <output id="drive-countdown" aria-live="off">单次有效</output>
+          </div>
+          <progress id="drive-time" aria-label="剩余解锁时间（毫秒）" max="5000" value="0"></progress>
+          <div class="drive-buttons">
+            <button id="drive-arm" disabled type="button">
+              <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg>
+              <span id="drive-arm-label">解锁发车</span>
+            </button>
+            <button id="drive-fire" disabled type="button">
+              <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21V4m0 1c5-5 11 4 16-1v10c-5 5-11-4-16 1"/></svg>
+              <span id="drive-fire-label">发车</span>
+            </button>
+          </div>
+          <div class="drive-message">
+            <output id="drive-feedback" role="status" aria-live="polite" aria-atomic="true">正在连接车端网关…</output>
+            <button type="button" id="drive-ack" hidden>我已核实车端状态</button>
+          </div>
+        </div>
+        <p class="drive-safety">解锁后 5 秒内可发送一次指令。请保持现场可见，确保前方无人、车辆可随时停车。</p>
+      </div>
+    </section>
+  </main>
+  <noscript>发车面板需要启用 JavaScript。指令已锁定。</noscript>
+</body>
+</html>

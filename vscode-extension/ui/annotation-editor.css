@@ -1,0 +1,26 @@
+.annotation-page { margin: 0 auto; padding: 0 clamp(10px, 4vw, 36px) 20px; max-width: 800px; overflow-wrap: anywhere; }
+.annotation-page h1 { font: 600 1.4em var(--mono); margin: 1.15em 0 .3em; }
+.annotation-page #app > .hint { margin: 3px 0; }
+.annotation-status { margin: 10px 0; color: var(--vscode-testing-iconPassed, var(--link)); }
+.annotation-status.dirty { color: var(--vscode-editorWarning-foreground); }
+.annotation-grid { border: 0; padding: 12px 0; margin: 0; min-width: 0; border-top: 1px solid var(--line);
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+.annotation-grid .wide { grid-column: 1/-1; }
+.annotation-grid label { display: grid; gap: 4px; min-width: 0; }
+.annotation-grid .entry { padding: 6px 8px; width: 100%; border-radius: 2px; }
+.annotation-grid textarea { background: var(--vscode-input-background); color: var(--vscode-input-foreground);
+  resize: vertical; min-height: 72px; }
+.annotation-grid textarea:focus { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.mapping { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; margin-bottom: 6px; }
+.annotation-actions { border-top: 1px solid var(--line); position: sticky; bottom: 0; padding: 12px 0;
+  background: var(--surface); }
+.annotation-actions .danger { margin-left: auto; }
+.conflict { background: var(--vscode-inputValidation-warningBackground); padding: 12px; border-left: 3px solid var(--vscode-editorWarning-foreground); }
+.conflict p { white-space: pre-wrap; }
+.revisions { margin: 10px 0; }
+.revisions summary { cursor: pointer; font-weight: 600; }
+.revision { display: flex; align-items: baseline; gap: 8px; padding-block: 8px; border-bottom: 1px solid var(--line); }
+@media(max-width: 410px) {
+  .annotation-grid { grid-template-columns: minmax(0,1fr); gap: 8px; }
+  .annotation-page { padding-inline: 10px; }
+}

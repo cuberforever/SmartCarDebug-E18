@@ -1,5 +1,7 @@
 # 香橙派 Edge 部署与远程连接验证清单
 
+> 当前网关 1.2.1 支持纯串口中转、同机 Linux 程序和同板双设备。新安装请先按 [Linux 部署速查](orangepi.txt) 选择配置和网页模式。下文历史操作记录中的旧版本、文件名、设备标识与部署路径只用于追溯。
+
 更新日期：2026-12-16。目标是把当前 E18 固件通过 USB CDC 接到香橙派 4，
 启动 Edge，再从 PC Host 以路径 C 加入并验证；路径 B（浏览器直接访问车端）
 也一并覆盖。本文按**当前代码实现**整理，并标出尚未实施的后续项。硬件到位后
@@ -129,7 +131,7 @@ HANDOFF 和 [RT1064 移植说明](rt1064.txt)。文档与实物不一致时，
 
 | 变量 | 示例 | 说明 |
 | --- | --- | --- |
-| `<PY>` | `C:\Users\cuberforever\AppData\Local\Programs\Python\Python314\python.exe` | PC 上可用的 Python 3.11+；本机 `python` 不在 PATH 时填绝对路径 |
+| `<PY>` | `D:\SmartCarDebug-E18\.venv\Scripts\python.exe` | PC 上可用的 Python 3.11+ 解释器，请按实际安装位置替换 |
 | `<EDGE_IP>` | `192.168.1.50` | 香橙派实际局域网 IPv4，最好在路由器做 DHCP 保留 |
 | `<PC_IP>` | `192.168.1.20` | PC 局域网 IPv4，供 Edge 回发 UDP 样本 |
 | `<EDGE_ID>` | `car-01` | 车端稳定身份，写进 Edge 配置，之后保持不变 |
@@ -137,8 +139,8 @@ HANDOFF 和 [RT1064 移植说明](rt1064.txt)。文档与实物不一致时，
 | `<EDGE_NAME>` | `一号车` | 页面显示名 |
 | `<TOKEN>` | 随机字符串 | 某个客户端的原始配对密钥；每个客户端单独生成 |
 | `<TOKEN_HASH>` | 64 位小写十六进制 | 该 `<TOKEN>` 的 SHA-256，写进 Edge `[pairing]` |
-| `<CA_CRT>` | `D:\work\SmartCarDebug-E18\_local\certs\ca.crt` | PC 上的 CA **公钥**证书，Host 的 `remote_ca` 指向它 |
-| `<CA_WORK>` | `C:\Users\cuberforever\smartcar-ca`（仓库外目录） | 仅在受控 PC 上保存 CA 私钥的工作目录；不要放进仓库 |
+| `<CA_CRT>` | `D:\SmartCarDebug-E18\_local\certs\ca.crt` | PC 上的 CA **公钥**证书，Host 的 `remote_ca` 指向它 |
+| `<CA_WORK>` | `D:\smartcar-ca`（仓库外目录） | 仅在受控 PC 上保存 CA 私钥的工作目录；不要放进仓库 |
 | `<AXF>` | `E18\out\E18\e18_freertos_debug\E18.axf` | 本次构建的 AXF |
 | `<LOG_JSON>` | `E18\out\E18\e18_freertos_debug\E18-log-index.json` | 同次构建配套的日志目录 JSON |
 | `<USB_BY_ID>` | `/dev/serial/by-id/usb-...` | 香橙派上 E18 USB CDC 的稳定路径 |
@@ -253,7 +255,7 @@ scp car-01.crt orangepi@<EDGE_IP>:~/smartcar-certs/
 **第五步：客户端只信任 CA 公钥证书。**
 
 - PC Host：把 `ca.crt` 复制到仓库忽略目录，例如
-  `D:\work\SmartCarDebug-E18\_local\certs\ca.crt`，Host 的 `remote_ca` 指向它。
+  `D:\SmartCarDebug-E18\_local\certs\ca.crt`，Host 的 `remote_ca` 指向它。
   `_local/` 已被 `.gitignore` 排除；`deploy/linux/` 下的 `.example` 不含任何本机
   配置、私钥或数据库。
 - 手机/浏览器（路径 B）：把 `ca.crt` 安装为受信任的根证书后，再访问
@@ -283,12 +285,12 @@ mode = "host"
 name = "SmartCar"
 listen = "127.0.0.1"          # Host 只能监听回环；Settings 会拒绝非回环地址
 port = 8765
-data_dir = "D:/work/SmartCarDebug-E18/_local/host-remote"
-remote_ca = "D:/work/SmartCarDebug-E18/_local/certs/ca.crt"
+data_dir = "D:/SmartCarDebug-E18/_local/host-remote"
+remote_ca = "D:/SmartCarDebug-E18/_local/certs/ca.crt"
 ```
 
 - 想保留原来的方案和索引，`data_dir` 用当前 Host 的目录；想干净测试，改用例如
-  `D:/work/SmartCarDebug-E18/_local/host-remote`，启动后重新导入 AXF。
+  `D:/SmartCarDebug-E18/_local/host-remote`，启动后重新导入 AXF。
 - 用私有 CA/自签证书时必须配置 `remote_ca`；只有公网受信任证书才可省略。
 - 启动（在已安装网关包、或设置好 `PYTHONPATH=gateway` 的仓库根目录；本机
   `python` 不在 PATH 时用绝对路径 `<PY>`）：
@@ -842,7 +844,7 @@ $Py = '<PY>'
 $Axf = 'E18\out\E18\e18_freertos_debug\E18.axf'
 $LogJson = 'E18\out\E18\e18_freertos_debug\E18-log-index.json'
 $EdgeUrl = 'https://<EDGE_IP>:8765'
-$CaCrt = 'D:\work\SmartCarDebug-E18\_local\certs\ca.crt'
+$CaCrt = 'D:\SmartCarDebug-E18\_local\certs\ca.crt'
 @'
 import hashlib, json, ssl, sys, urllib.request
 from pathlib import Path
@@ -912,7 +914,7 @@ print("MATCH: all three sources agree. Continue with import/bind and verify acti
 
    ```powershell
    $EdgeUrl = 'https://<EDGE_IP>:8765'
-   $CaCrt = 'D:\work\SmartCarDebug-E18\_local\certs\ca.crt'
+   $CaCrt = 'D:\SmartCarDebug-E18\_local\certs\ca.crt'
    curl.exe -fsS --cacert $CaCrt "$EdgeUrl/api/v1/health"
    ```
 
@@ -998,7 +1000,7 @@ print("MATCH: all three sources agree. Continue with import/bind and verify acti
 
    ```powershell
    $EdgeUrl = 'https://<EDGE_IP>:8765'
-   $CaCrt = 'D:\work\SmartCarDebug-E18\_local\certs\ca.crt'
+   $CaCrt = 'D:\SmartCarDebug-E18\_local\certs\ca.crt'
    curl.exe -fsS --cacert $CaCrt -H "Authorization: Bearer <TOKEN>" "$EdgeUrl/api/v1/health"
    # 预期 “paired”:true；否则先修 token/配置，不要靠匿名读继续
    ```

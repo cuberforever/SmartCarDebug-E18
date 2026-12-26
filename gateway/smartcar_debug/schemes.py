@@ -15,6 +15,15 @@ GROUP_FIELDS = ("id", "name", "order", "enabled", "default_enabled", "log_enable
                 "log_period_ms", "log_alarm")
 
 
+SCHEME_SECTIONS = ("watch", "plots", "favorites")
+SCHEME_ACTIONS = ("scheme_save", "scheme_create", "scheme_copy", "scheme_rename",
+                  "scheme_load", "scheme_delete")
+
+
+class Conflict(ValueError):
+    """A concurrent or conflicting edit requires a fresh workspace snapshot."""
+
+
 def new_id(prefix: str) -> str:
     return prefix + uuid4().hex
 
@@ -194,3 +203,69 @@ def validate_group(group: dict, order: int) -> dict:
         "log_period_ms": period,
         "log_alarm": alarm,
     }
+
+
+def edit_scheme(config: dict, command: dict, build_id: str) -> bool:
+    """Edit a staged workspace. Return whether local sampling must be reapplied."""
+    action = command["action"]
+    title = command.get("name")
+    source_ref = command.get("source") or command.get("copy_from")
+    ref = command.get("scheme_id") or source_ref or title
+    if action in {"scheme_save", "scheme_create", "scheme_copy", "scheme_rename"}:
+        if not isinstance(title, str) or not 1 <= len(title.strip()) <= 64:
+            raise ValueError("请输入有效的方案名")
+        title = title.strip()
+    schemes = config["schemes"]
+    if action == "scheme_save":
+        old = schemes.get(title)
+        target = old if isinstance(old, dict) else new_scheme(title)
+        target.update(deepcopy({k: config[k] for k in SCHEME_SECTIONS}))
+        target = normalize_scheme(target, title, build_id)
+        for device_id in target.get("groups", {}):
+            mirror_watch(target, device_id)
+        schemes[title] = target
+        return False
+    if action in {"scheme_create", "scheme_copy"}:
+        if title in schemes:
+            raise Conflict("方案已存在")
+        if action == "scheme_copy" and not source_ref:
+            raise ValueError("复制方案需要 source")
+        if not source_ref:
+            schemes[title] = new_scheme(title)
+            return False
+        _, source = find_scheme(config, source_ref)
+        if source is None:
+            raise ValueError("找不到要复制的方案")
+        target = deepcopy(source)
+        target.update(id=new_id("sch_"), name=title)
+        for groups in target.get("groups", {}).values():
+            for group in groups:
+                group["id"] = new_id("grp_")
+        schemes[title] = normalize_scheme(target, title)
+        config["groups_revision"] = config.get("groups_revision", 0) + 1
+        return False
+
+    name, target = find_scheme(config, ref)
+    if target is None:
+        raise ValueError("找不到方案")
+    if action == "scheme_rename":
+        if title != name and title in schemes:
+            raise Conflict("方案名已存在")
+        target["name"] = title
+        config["schemes"] = {(title if k == name else k): v for k, v in schemes.items()}
+        if config.get("active_scheme") == name:
+            config["active_scheme"] = title
+        return False
+    if action == "scheme_delete":
+        del schemes[name]
+        if config.get("active_scheme") != name:
+            return False
+        # Preserve the legacy top-level mirrors and fall back to their demand.
+        config["active_scheme"] = None
+        return True
+    if action != "scheme_load":
+        raise ValueError("未知方案操作")
+    target = schemes[name] = normalize_scheme(target, name, build_id)
+    config.update({k: deepcopy(target.get(k, {})) for k in SCHEME_SECTIONS})
+    config["active_scheme"] = name
+    return True

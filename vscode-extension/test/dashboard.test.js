@@ -49,9 +49,9 @@ test("extension commands, multi-group Watch and reconnect",async t=>{
   const key="serial-"+createHash("sha256").update(JSON.stringify(port.stable_id)).digest("hex").slice(0,16);
   const index={digest:"a".repeat(64),variables:[{name:"kp",scope:"global",file:"main.c",line:1,key:"p",
     address:0x20000000,size:4,readable:true,writable:true,type_name:"float"}]};
-  const device={device_id:key,session_id:"s",build_id:"demo",active_index:index.digest,online:true,name:port.name,min_period:1,writes:{}};
+  const device={device_id:key,session_id:"s",active_index:index.digest,online:true,name:port.name,min_period:1,writes:{}};
   const snap={selected:key,revision:0,devices:[device],watch:{[key]:{}},plots:{},
-    device_schemes:{[key]:{active:"tuning",groups:[],groups_revision:0,names:["tuning"]}}};
+    device_schemes:{[key]:{active:"tuning",names:["tuning"]}}};
   const temp={},permissions=[];
   global.fetch=async(url,opts)=>{
     const api=url.split("/api/v1/")[1],body=opts?.body?JSON.parse(opts.body):null;
@@ -72,20 +72,37 @@ test("extension commands, multi-group Watch and reconnect",async t=>{
       if(body.period==null)delete temp[body.key];else temp[body.key]=body.period;
       return reply({type:"temporary_watch",device_id:key,session_id:"s",entries:temp});
     }
-    assert.notEqual(body?.action,"watch");
-    if(body?.action==="groups_apply"){
-      const plan=snap.device_schemes[key];
+    if(body?.action==="watch"){
       assert.equal(body.scheme,"tuning");
-      assert.equal(body.base_groups_revision,plan.groups_revision);
-      plan.groups=body.groups;
-      plan.groups_revision++;
+      if(body.period===null)delete snap.watch[key][body.key];else snap.watch[key][body.key]=body.period;
       snap.revision++;
     }
     return reply(snap);
   };
   const extension=require("../extension");
   extension.activate(ctx);
+  const manifest=require("../package.json");
+  const contributed=manifest.contributes.commands.map(c=>c.command);
+  assert.equal(contributed.length,new Set(contributed).size,"each command should have one palette entry");
+  for(const id of contributed) assert.equal(typeof commands.get(id),"function","unregistered command "+id);
+  for(const menu of Object.values(manifest.contributes.menus)) {
+    for (const item of menu) assert(commands.has(item.command),"unknown menu action "+item.command);
+  }
   const h=dashboard.host;
+  // Webview commands choose a target in the extension host. A payload from
+  // the webview must never supply its own path or trigger an arbitrary command.
+  {
+    const execute=mock.commands.executeCommand, routed=[];
+    mock.commands.executeCommand=async (...args)=>routed.push(args);
+    try {
+      for (const action of ["importLatest","configureBuildImport"]) {
+        await dashboard.act({action,scope:dashboard.scope,path:"untrusted.axf",mode:"auto"});
+        assert.deepEqual(routed.at(-1),["rt1064Agent.gateway."+action]);
+      }
+      await assert.rejects(dashboard.act({action:"importLatest",scope:"old-device"}),/已切换/);
+      assert.equal(routed.length,2);
+    } finally { mock.commands.executeCommand=execute; }
+  }
   const logFile=path.join(dir,"demo-log-index.json");
   const catalog={format:"smartcar-log-index",build_id:"firmware",artifact_sha256:"axf",sites:[{eligible:true}]};
   fs.writeFileSync(logFile,JSON.stringify(catalog));
@@ -102,7 +119,7 @@ test("extension commands, multi-group Watch and reconnect",async t=>{
   assert.deepEqual(JSON.parse(clipboard[0]),{display_name:"速度",unit:"cm/s"});
   assert.equal(annotationMessages.at(-1).annotation.copied,true);
   await h.refresh();
-  const document={fileName:"D:/E18/main.c",lineCount:2,lineAt:i=>({text:i?'LOG("kp");':"float kp;"})};
+  const document={fileName:path.join(os.tmpdir(),"E18","main.c"),lineCount:2,lineAt:i=>({text:i?'LOG("kp");':"float kp;"})};
   let lenses=[];
   for(let n=0;n<50;n++){
     lenses=provider.provideCodeLenses(document);
@@ -125,13 +142,12 @@ test("extension commands, multi-group Watch and reconnect",async t=>{
     assert.deepEqual([b.device_id,b.session_id,b.index,b.key,b.allowed],[key,"s",index.digest,"p",allowed]);
   }
   for(const name of ["speed","turn"])await dashboard.group({action:"group",name});
-  const [a,b]=dashboard.layout().groups;
-  for(const group of [a,b])await dashboard.group({action:"groupSettings",group:group.id,enabled:true});
+  const [a,b]=dashboard.layout(device).groups;
   await dashboard.membership(h.rows()[0],a.id,1);
   await dashboard.membership(h.rows()[0],b.id,5);
-  assert.equal(h.rows()[0].persistent,1);
+  assert.equal(snap.watch[key].p,1);
   await dashboard.membership(h.rows()[0],a.id,null);
-  assert.equal(h.rows()[0].persistent,5);
+  assert.equal(snap.watch[key].p,5);
   assert.equal(h.rows()[0].temporary,20);
   await assert.rejects(()=>dashboard.act({scope:"stale",action:"write"}),/已切换/);
   device.online=false;
@@ -139,7 +155,7 @@ test("extension commands, multi-group Watch and reconnect",async t=>{
   await h.select();
   assert.equal(calls.filter(x=>x==="connect").length,2);
   // The status bar must allow switching to a local port even with an offline edge selected.
-  const edge={device_id:"edge",name:"192.168.10.152:8765",source:"remote",online:false,session_id:"offline"};
+  const edge={device_id:"edge",name:"192.0.2.25:8765",source:"remote",online:false,session_id:"offline"};
   snap.devices.push(edge);
   snap.selected=edge.device_id;
   await h.refresh();
@@ -166,9 +182,46 @@ test("extension commands, multi-group Watch and reconnect",async t=>{
     assert.equal(dashboard[slot],view);
     await receive({action:"ready"});
     assert.ok(messages.some(m=>Array.isArray(m.state?.rows)),slot+" needs initial state before visibility event");
+    if(slot==="side") {
+      assert.equal(messages.find(m=>m.state).state.importAfterBuild,"ask");
+      const buildImport=h.buildImport,refresh=h.refresh;
+      try {
+        const dispatched=[];
+        h.buildImport={mode:()=>"auto",summary:()=>"电脑已导入 E18.axf",
+          importLatest:()=>dispatched.push("importLatest"),configure:()=>dispatched.push("configureBuildImport")};
+        h.refresh=()=>dispatched.push("unexpected refresh");
+        dashboard.update(view);
+        assert.equal(messages.at(-1).state.importAfterBuild,"auto");
+        assert.equal(messages.at(-1).state.buildImportSummary,"电脑已导入 E18.axf");
+        for(const action of ["importLatest","configureBuildImport"]) {
+          await receive({action,scope:dashboard.scope});
+          assert.equal(messages.at(-1).done,true);
+        }
+        assert.deepEqual(dispatched,["importLatest","configureBuildImport"]);
+      } finally { h.buildImport=buildImport;h.refresh=refresh; }
+    }
     messages.length=0;
     view.visible=true;
     visibility();
     assert.ok(messages.some(m=>m.state),slot+" needs state after reveal");
+  }
+});
+
+test("MDK 与 CMSIS 工作区可直接激活编译导入，配置项按文件夹隔离",()=>{
+  const manifest=require("../package.json"), config=manifest.contributes.configuration.properties;
+  const events=manifest.activationEvents.filter(v=>v.startsWith("workspaceContains:"));
+  for (const key of ["uvprojx","uvproj","csolution","cproject"]) assert(events.some(e=>e.includes(key)),key);
+  const mode=config["elfAddress.importAfterBuild"],file=config["elfAddress.buildArtifact"];
+  assert.equal(mode.scope,"resource");
+  assert.equal(mode.default,"ask");
+  assert.deepEqual(mode.enum,["ask","auto","off"]);
+  assert.equal(mode.enumDescriptions.length,mode.enum.length);
+  assert.equal(file.scope,"resource");
+  assert.equal(file.default,"");
+  assert(file.description.includes("${workspaceFolder}"));
+  for (const key of ["importLatest","configureBuildImport"]) {
+    const id="rt1064Agent.gateway."+key;
+    assert.equal(manifest.contributes.commands.find(c=>c.command===id).enablement,"isWorkspaceTrusted");
+    assert(manifest.contributes.menus["view/title"].some(item=>item.command===id && item.when.includes("!smartcar.registeredDevice")));
   }
 });

@@ -194,6 +194,8 @@ class UrllibGatewayClient(GatewayClient):
                 raw = exc.read()
             except OSError:
                 pass
+            finally:
+                exc.close()
             payload = None
             detail = ""
             if raw:
@@ -493,7 +495,7 @@ TOOL_SPECS: dict[str, dict] = {
         "handler": "query_logs",
         "description": (
             "查询网关 LOG 有界内存缓存（每设备受验证目录，最多约 200 条，非持久历史）中当前对 "
-            "AI 可见的记录：启用的 LOG 分组 + AI 自己临时订阅的站点。可用 site_ids 过滤；"
+            "AI 可见的记录：persistent 方案规则 + AI 自己临时订阅的站点。可用 site_ids 过滤；"
             "默认 tail=true 返回末 limit 条。持久历史请用 smartcar_query_history。只读。"
         ),
         "inputSchema": _schema({
@@ -701,8 +703,9 @@ TOOL_SPECS: dict[str, dict] = {
     "smartcar_control_device": {
         "handler": "control_device",
         "description": (
-            "管理设备连接：扫描串口、连接本地串口、断开、重连、切换当前设备、加入远程香橙派"
-            "或触发 Edge 托管恢复。会改变真实设备连接，调用前核对 endpoint、device_id 与会话。"
+            "扫描和连接串口、断开、重连、切换设备、加入远程 Edge 或恢复托管。"
+            "加入一块板可能返回 MCU 和 Linux 两个 connected_devices。"
+            "会改变真实设备连接，调用前核对 endpoint、device_id 与会话。"
         ),
         "inputSchema": _schema({
             "action": {"type": "string",
@@ -722,7 +725,7 @@ TOOL_SPECS: dict[str, dict] = {
         "handler": "manage_firmware",
         "description": (
             "列出候选索引、从本地 ELF/AXF 文件导入并解析索引、绑定到设备，或把已解析索引"
-            "同步到当前选中的远程香橙派。sync_edge 与 bind 分开执行，不会自动烧录固件。"
+            "同步到当前选中且在线的远程 MCU。import_elf 无需连接设备。sync_edge 不会绑定或烧录固件。"
         ),
         "inputSchema": _schema({
             "action": {"type": "string", "enum": ["list", "import_elf", "bind", "sync_edge"]},
@@ -822,7 +825,8 @@ TOOL_SPECS: dict[str, dict] = {
         "handler": "manage_annotation",
         "description": (
             "通过网关管理变量标注：列表/搜索、读取、创建或更新、删除、恢复修订、查看修订历史"
-            "和生成不落库建议。当前设备为远程香橙派时自动代理到香橙派标注库；"
+            "和用本地规则生成不落库建议。suggest 不调用云端模型。"
+            "当前设备为远程香橙派时自动代理到香橙派标注库。"
             "覆盖受保护标注时仍要求显式 force。"
         ),
         "inputSchema": _schema({
@@ -1153,6 +1157,7 @@ class McpToolkit:
                 "build_id": device.get("build_id"),
                 "active_index": device.get("active_index"),
                 "transport": device.get("transport"),
+                "source_transport": device.get("source_transport", device.get("transport")),
                 "simulated": device.get("simulated"),
                 "protocol": device.get("protocol"),
                 "min_period": device.get("min_period"),
@@ -1842,15 +1847,17 @@ class McpToolkit:
             }
         index_digest = _require_str(index_digest, "index_digest", max_length=128)
         snapshot = self._snapshot()
-        device = self._selected_device(snapshot, device_id)
+        device = self._selected_device(snapshot, device_id, require_online=True)
         session_id = _optional_str(session_id, "session_id", max_length=200)
         if session_id and session_id != device.get("session_id"):
             raise ToolError("SESSION_MISMATCH", "设备会话已切换")
+        if device.get("source_transport", device.get("transport")) == "local_socket":
+            raise _invalid("同机 Linux 车控使用自动注册的变量，不能绑定或同步固件索引")
         if action == "bind":
             result = self._workspace(snapshot, device, "bind", index=index_digest)
             return {"ok": True, "action": action, "result": result}
         if device.get("source") != "remote" and device.get("transport") != "remote":
-            raise _invalid("sync_edge 只能用于当前选中的远程香橙派")
+            raise _invalid("sync_edge 只能用于当前选中且在线的远程 MCU")
         self._require_selected(snapshot, device)
         if not device.get("session_id"):
             raise ToolError("SESSION_MISMATCH", "远端设备会话尚未建立")
@@ -2352,8 +2359,9 @@ class McpToolkit:
             "online": bool(view.get("online")),
             "supported": bool(view.get("supported")),
             "active": list(view.get("active") or []),
-            "group_sites": list(view.get("group_sites") or []),
+            "persistent": list(view.get("persistent") or []),
             "temporary": list(view.get("temporary") or []),
+            "group_sites": list(view.get("group_sites") or []),
             "error": view.get("error"),
             "total": total,
             "offset": offset,
@@ -2418,7 +2426,7 @@ class McpToolkit:
             "online": bool(view.get("online")),
             "supported": bool(view.get("supported")),
             "active": list(view.get("active") or []),
-            "group_sites": list(view.get("group_sites") or []),
+            "persistent": list(view.get("persistent") or []),
             "temporary": list(view.get("temporary") or []),
             "error": view.get("error"),
             "stats": view.get("stats") or {},
@@ -2429,7 +2437,7 @@ class McpToolkit:
             "tail": tail,
             "cache_limit": 200,
             "note": (
-                "LOG 记录为网关有界内存缓存（每设备约 200 条）中当前对 AI 可见的站点：已开启的日志组 + "
+                "LOG 记录为网关有界内存缓存（每设备约 200 条）中当前对 AI 可见的站点：已开启的日志组 + 旧版方案规则 + "
                 "AI 自己的临时订阅；不含其他客户端的临时 LOG。完整历史请用 smartcar_query_history。"),
         }
         if include_catalog:

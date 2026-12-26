@@ -272,10 +272,13 @@ class ExpandedMcpToolTests(unittest.TestCase):
 
                 history = app.state.bench.history
                 sid = "1" * 32
-                history.start_session(sid, device_id=device_id, build_id=device["build_id"],
-                                      started_at=1_700_000_000_000)
-                history.finish_session(sid, reason="test", stopped_at=1_700_000_001_000,
-                                       samples=0, dropped=0, segments=0, gaps=0, events=0)
+                try:
+                    history.start_session(sid, device_id=device_id, build_id=device["build_id"],
+                                          started_at=1_700_000_000_000)
+                    history.finish_session(sid, reason="test", stopped_at=1_700_000_001_000,
+                                           samples=0, dropped=0, segments=0, gaps=0, events=0)
+                finally:
+                    history.release_thread_connection()
                 csv_path = root / "sessions.csv"
                 exported_csv = kit.call_tool("smartcar_export_history", {
                     "resource": "sessions", "path": str(csv_path),
@@ -470,6 +473,12 @@ class RemoteAnnotationProxyTests(unittest.TestCase):
                 remote = _ProxyRemote()
                 bench.add_device("edge-proxy", "edge-proxy", remote)
                 bench.config["selected"] = "edge-proxy"
+                foreign = {"Origin": "https://other.test"}
+                for route in ("/api/v1/annotations", "/api/v1/retention", "/api/v1/retention/run"):
+                    self.assertEqual(client.post(route, headers=foreign, json={}).status_code, 403)
+                oversized = client.put("/api/v1/annotations/build/key", content=b" " * (1024 * 1024 + 1))
+                self.assertEqual(oversized.status_code, 413)
+                self.assertFalse(remote.http.calls)
                 response = client.get("/api/v1/annotations", params={"limit": 5})
                 self.assertEqual(response.status_code, 200, response.text)
                 self.assertTrue(response.json()["items"][0]["forwarded"])

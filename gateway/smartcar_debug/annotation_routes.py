@@ -307,6 +307,23 @@ def _actor_from(caller: Any) -> str:
     raise HTTPException(500, INVALID_ACTOR_DETAIL)
 
 
+async def _annotation_call(service, operation, *args, **kwargs):
+    """Release the worker's SQLite connection on its actual owning thread.
+
+    AnyIO can reuse a worker beyond this request and even beyond ASGI shutdown.
+    Closing on the event-loop thread would leave that companion handle open.
+    The application's main Store connection is owned separately.
+    """
+    def run():
+        try:
+            return operation(*args, **kwargs)
+        finally:
+            if isinstance(service, VariableAnnotations):
+                service.close()
+
+    return await run_in_threadpool(run)
+
+
 def _list_sync(
     service, *, build_id, var_key, tag, file, query, provenance, limit, offset,
 ) -> dict:
@@ -412,8 +429,8 @@ def create_annotation_router(
         actor_for(request)  # reads reuse the edit permission; actor is ignored
         service = _resolve_annotations(annotations, request)
         query_text = _query_text(query, q)
-        return await run_in_threadpool(
-            _list_sync, service,
+        return await _annotation_call(
+            service, _list_sync, service,
             build_id=build_id, var_key=var_key, tag=tag, file=file,
             query=query_text, provenance=provenance, limit=limit, offset=offset,
         )
@@ -454,7 +471,7 @@ def create_annotation_router(
         service = _resolve_annotations(annotations, request)
         build_key = _normalize_key(build_id, "build_id", MAX_BUILD_ID)
         key = _normalize_key(var_key, "var_key", MAX_VAR_KEY)
-        entries = await run_in_threadpool(service.revisions, build_key, key)
+        entries = await _annotation_call(service, service.revisions, build_key, key)
         return {"items": entries}
 
     @router.post("/{build_id}/{var_key}/restore")
@@ -486,14 +503,14 @@ def create_annotation_router(
         # The revision log is append-only, so a missing target can be reported
         # as 404 (unknown resource) before calling restore().  A tombstone is a
         # validation error (422) as in the data layer.
-        history = await run_in_threadpool(service.revisions, build_key, key)
+        history = await _annotation_call(service, service.revisions, build_key, key)
         target = next((entry for entry in history if entry["revision"] == revision), None)
         if target is None:
             return _error(404, f"找不到修订版本：{revision}")
         if target["action"] == "delete":
             raise AnnotationValidationError("不能恢复到删除版本；如需删除标注请调用 delete()")
-        return await run_in_threadpool(
-            service.restore, build_key, key, revision,
+        return await _annotation_call(
+            service, service.restore, build_key, key, revision,
             expected_revision=expected_revision, force=force, author=actor,
         )
 
@@ -506,7 +523,7 @@ def create_annotation_router(
         service = _resolve_annotations(annotations, request)
         build_key = _normalize_key(build_id, "build_id", MAX_BUILD_ID)
         key = _normalize_key(var_key, "var_key", MAX_VAR_KEY)
-        record = await run_in_threadpool(service.get, build_key, key)
+        record = await _annotation_call(service, service.get, build_key, key)
         if record is None:
             return _error(404, "标注不存在")
         return record
@@ -553,8 +570,8 @@ def create_annotation_router(
         record["author"] = actor
         expected_revision = data.get("expected_revision")
         force = data.get("force", False)
-        return await run_in_threadpool(
-            service.upsert, record,
+        return await _annotation_call(
+            service, service.upsert, record,
             expected_revision=expected_revision, force=force,
         )
 
@@ -579,8 +596,8 @@ def create_annotation_router(
             expected = body_expected
         else:
             expected = expected_revision
-        deleted = await run_in_threadpool(
-            service.delete, build_key, key,
+        deleted = await _annotation_call(
+            service, service.delete, build_key, key,
             expected_revision=expected, author=actor,
         )
         return {"deleted": bool(deleted), "build_id": build_key, "var_key": key}

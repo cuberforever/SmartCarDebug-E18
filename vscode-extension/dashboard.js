@@ -1,11 +1,14 @@
 const vscode = require("vscode");
 const {randomUUID} = require("node:crypto");
-const {readFile} = require("node:fs/promises");
-const path = require("node:path");
 
 const api=require("./gateway-api");
-const plansModel=require(require("node:fs").existsSync(path.join(__dirname,"watch-plans.js"))
-  ? "./watch-plans" : "../gateway/smartcar_debug/web/watch-plans");
+const {AnnotationPanels} = require("./annotation-panels");
+const {DashboardLogs,matchesLog} = require("./dashboard-logs");
+const {DashboardFlash} = require("./dashboard-flash");
+const {matchesSource} = require("./source-paths");
+const {transportLabel} = require("./device-labels");
+const {registeredDevice} = require("./index-locations");
+const plansModel = require("./watch-model");
 const id = "smartcar.debug";
 const command = name => vscode.commands.executeCommand("rt1064Agent.gateway." + name);
 const label = value => {
@@ -13,7 +16,7 @@ const label = value => {
   if (!s || s.length > 64 || /[\x00-\x1f]/.test(s)) throw new Error("名称须为 1–64 个字符");
   return s;
 };
-
+const min = groups => Math.min(...groups.map(g=>g.ms));
 const stamp = d => JSON.stringify([d?.device_id,d?.session_id,d?.active_index]);
 
 class Dashboard {
@@ -23,18 +26,56 @@ class Dashboard {
     this.monitorRegistration = vscode.window.registerWebviewViewProvider("smartcar.watch", {
       resolveWebviewView:view=>this.attachView(view,"monitor")
     });
-    this.annotationPanels=new Map();
-    this.annotationDrafts=new Map();
+    this.annotations = new AnnotationPanels(host, this.setup.bind(this), () => this.update());
     this.lastLogRenew=0;
+    this.logGeneration=0;
+    this.logActions=new DashboardLogs(this);
+    this.flash=new DashboardFlash(host, request, plansModel.bootList, () => this.update());
+    this.focused=vscode.window.state?.focused!==false;
+    this.windowSubscription=vscode.window.onDidChangeWindowState?.(({focused})=>{
+      if (focused === this.focused) return;
+      this.focused=focused;
+      if (this.visible) return this.resume();
+      else this.flash.sync(false);
+    });
   }
-  dispose() { this.registration.dispose(); this.monitorRegistration.dispose(); this.panel?.dispose(); for(const p of this.annotationPanels.values())p.dispose(); }
-  get visible() { return !!(this.monitor?.visible || this.side?.visible || this.panel?.visible); }
+  dispose() {
+    this.disposed=true;
+    this.windowSubscription?.dispose();
+    this.flash.sync(false);
+    this.registration.dispose();
+    this.monitorRegistration.dispose();
+    this.panel?.dispose();
+    this.annotations.dispose();
+  }
+  get visible() { return this.focused && !!(this.monitor?.visible || this.side?.visible || this.panel?.visible); }
+
+  async resume(view) {
+    // Resolve the device identity before reading Flash after a hidden window.
+    const token=this.resuming=Symbol();
+    try {
+      if (view) this.update(view);
+      await this.host.refresh();
+      if (this.resuming===token) {
+        this.resuming=undefined;
+        this.update();
+      }
+    } catch (error) {
+      if (this.resuming===token) this.resuming=undefined;
+      this.flash.sync(false);
+      view?.webview.postMessage({startupError:error.message || "读取工作区失败"});
+    }
+  }
+  visibilityChanged(view) {
+    if (view.visible && this.focused) return this.resume(view);
+    this.flash.sync(this.focused && !this.disposed);
+  }
 
   resolveWebviewView(view) { this.attachView(view,"side"); }
   attachView(view, slot) {
     this[slot] = view;
     this.setup(view, false);
-    view.onDidChangeVisibility(()=>{ if (view.visible) { this.update(view); void this.host.refresh(); } });
+    view.onDidChangeVisibility(()=>this.visibilityChanged(view));
     view.onDidDispose(()=>{ if (this[slot]===view) this[slot]=undefined; });
   }
   manage() {
@@ -42,128 +83,43 @@ class Dashboard {
     const panel = vscode.window.createWebviewPanel("smartcar.plans","SmartCar · 方案管理",vscode.ViewColumn.Active,{retainContextWhenHidden:true});
     this.panel = panel;
     this.setup(panel,true);
+    panel.onDidChangeViewState?.(()=>this.visibilityChanged(panel));
     panel.onDidDispose(()=>{ this.panel=undefined; });
   }
-  // One editor per build/index/key. A closed tab can be reopened with its
-  // unsaved draft for the lifetime of this extension host.
-  annotationContext() {
-    const h=this.host, d=h.selected(), context=h.annotationContext?.();
-    const available=!!(h.annotationAvailable && context && d?.online &&
-      (!d.build_id || context.build_id===d.build_id));
-    return {annotationAvailable:available,annotationBuildId:context?.build_id,annotationIndexDigest:context?.index_digest};
-  }
-
-  annotationVariable(target) {
-    const c=this.annotationContext();
-    if(!c.annotationAvailable || c.annotationBuildId!==target?.build_id || c.annotationIndexDigest!==target?.index_digest)
-      throw new Error("当前固件与标注页不匹配或网关不可用。请切回原设备和固件后重试。");
-    const variable=this.host.index.variables.find(v=>v.key===target.var_key);
-    if(!variable)throw new Error("当前索引中找不到该变量。");
-    return variable;
-  }
-
-  openAnnotation(target) {
-    const variable=this.annotationVariable(target);
-    const {build_id,index_digest,var_key}=target;
-    const key=JSON.stringify([build_id,index_digest,var_key]);
-    const existing=this.annotationPanels.get(key);
-    if(existing)return existing.reveal();
-    const title="标注 · "+variable.name;
-    const panel=vscode.window.createWebviewPanel("smartcar.annotation",title,vscode.ViewColumn.Beside,
-      {retainContextWhenHidden:true});
-    const session={key,title,panel,target:{build_id,index_digest,var_key},variable:{
-      name:variable.name,file:variable.file,line:variable.line,type:variable.type_name}};
-    this.annotationPanels.set(key,panel);
-    panel.onDidDispose(()=>{session.closed=true;this.annotationPanels.delete(key);});
-    this.setup(panel,false,session);
-  }
-
-  async annotationMessage(session,m) {
-    const {panel,key,target,variable,title}=session, h=this.host;
-    const post=data=>{if(!session.closed)void panel.webview.postMessage({annotation:data});};
-    const setDraft=draft=>{
-      if(draft)this.annotationDrafts.set(key,draft);
-      else this.annotationDrafts.delete(key);
-      if(!session.closed)panel.title=(draft?"● ":"")+title;
-    };
-    if(m.action==="annotationDraft"){setDraft(m.draft);return;}
-    if(session.busy)return;
-    session.busy=true;
-    const confirm=async text=>!session.closed &&
-      await vscode.window.showWarningMessage(text,{modal:true},"确认")==="确认" && !session.closed;
-    try {
-      if(m.action==="annotationCopyDraft"){
-        const draft=this.annotationDrafts.get(key);
-        if(!draft)throw new Error("没有可复制的本地草稿。");
-        if(typeof vscode.env?.clipboard?.writeText!=="function")
-          throw new Error("当前 VS Code 不支持复制到剪贴板。");
-        await vscode.env.clipboard.writeText(JSON.stringify(draft.values,null,2));
-        post({copied:true,action:m.action});
-        return;
-      }
-      if(m.action==="ready")post({target,variable});
-      if(m.action==="annotationLoad" && this.annotationDrafts.has(key) &&
-        !await confirm("重新加载将放弃 "+variable.name+" 的本地草稿。"))return post({cancelled:true});
-      this.annotationVariable(target);
-      let record;
-      if(m.action==="ready" || m.action==="annotationLoad"){
-        record=await h.getAnnotation(target);
-        if(m.action==="annotationLoad")setDraft(null);
-      }else if(m.action==="annotationRevisions"){
-        const result=await h.getAnnotationRevisions(target);
-        return post({history:Array.isArray(result)?result:result.items});
-      }else{
-        const expected=m.expected_revision;
-        if(!Number.isSafeInteger(expected)||expected<0)throw new Error("标注版本无效，请重新加载。");
-        const removing=m.action==="annotationDelete", restoring=m.action==="annotationRestore";
-        if(!removing && !restoring && m.action!=="annotationSave")throw new Error("未知标注操作");
-        if(removing || restoring){
-          const action=removing?"删除当前标注，保留修订历史":"恢复到 r"+m.revision+" 并创建新修订";
-          const warning=this.annotationDrafts.has(key)?"，将放弃未保存的修改":"";
-          if(!await confirm(variable.name+" · "+action+warning+"？"))return post({cancelled:true});
-        }
-        const write=force=>{
-          this.annotationVariable(target);
-          if(removing)return h.deleteAnnotation(target,expected);
-          const options={expected_revision:expected,...(force?{force:true}:{})};
-          if(restoring)return h.restoreAnnotation(target,{revision:m.revision,...options});
-          const {display_name,description,unit,range,tags,enum_labels}=m.fields;
-          return h.saveAnnotation(target,{display_name,description,unit,range,tags,enum_labels,
-            provenance:"manual",confidence:null,...options});
-        };
-        try { record=await write(false); }
-        catch(e){
-          if(removing || e.status!==409 || e.code!=="provenance_protected" ||
-             e.existing?.revision!==expected)throw e;
-          if(!await confirm("确认覆盖 "+variable.name+" 受保护的 "+e.existing.provenance+" 标注 r"+expected+"？"))
-            return post({cancelled:true});
-          record=await write(true);
-        }
-        if(removing)record=null;
-        setDraft(null);
-        this.update();
-      }
-      const draft=this.annotationDrafts.get(key);
-      if(draft)setDraft(draft);
-      post({record,draft,action:m.action});
-    }catch(e){
-      post({error:e.message||"标注操作失败",code:e.code,existing:e.existing,action:m.action});
-    }finally{session.busy=false;}
-  }
+  annotationContext() { return this.annotations.annotationContext(); }
+  openAnnotation(target) { return this.annotations.openAnnotation(target); }
+  annotationMessage(session, message) { return this.annotations.annotationMessage(session, message); }
 
   setup(container, full, session) {
     const web=container.webview, base=vscode.Uri.joinPath(this.context.extensionUri,"ui");
     web.options={enableScripts:true,localResourceRoots:[base]};
     const asset=name=>web.asWebviewUri(vscode.Uri.joinPath(base,name));
     const nonce=randomUUID().replaceAll("-","");
+    const script = name => `<script nonce="${nonce}" src="${asset(name)}"></script>`;
+    const styles = name => `<link rel="stylesheet" href="${asset(name)}">`;
     const listener=web.onDidReceiveMessage(async message=>{
+      if(!message || typeof message.action!=="string")return;
       if(session)return this.annotationMessage(session,message);
       if(message.action==="ready"){
         // VS Code can deliver ready before the first visibility notification.
-        try { this.update(container); }
-        catch(error) { web.postMessage({startupError:error.message||"读取工作区失败"}); }
+        if (container!==this.monitor) this.flash.expand(container, message.flashOpen===true);
+        await this.resume(container);
         if (container===this.monitor && this.focusKey) { web.postMessage({focus:this.focusKey}); this.focusKey=undefined; }
-        await this.host.refresh(); return;
+        return;
+      }
+      if (message.action==="flashVisibility" || message.action==="refreshFlash") {
+        if (container===this.monitor) return;
+        if (message.action==="flashVisibility") this.flash.expand(container,message.visible===true);
+        else if (message.scope===this.scope && this.flash.views.has(container) && !this.flash.pending) this.flash.invalidate();
+        this.update();
+        return;
+      }
+      // AI generation has its own cancellable progress. Keep live monitoring,
+      // device commands and in-progress RAM edits independent from the job.
+      if (["annotationGenerate","annotationBatch","annotationJobs"].includes(message.action)) {
+        try { await this.act(message); }
+        catch (error) { void vscode.window.showErrorMessage(error.message || "AI 标注失败"); }
+        return;
       }
       if(this.busy) { web.postMessage({notice:"请等待上一个操作完成"}); this.update(); web.postMessage({done:true}); return; }
       this.busy=true;
@@ -175,20 +131,32 @@ class Dashboard {
         web.postMessage({resetEditor:error.conflict||error.status===404,notice:error.message || "操作失败"});
         vscode.window.showErrorMessage(error.message || "操作失败");
       } finally {
-        this.busy=false;
-        this.lastAux=0;
-        await this.host.refresh();
-        this.update();
-        web.postMessage({done:true});
+        try {
+          // BuildImport refreshes after a successful parse or sync. Dismissing
+          // the picker or changing a folder setting should not contact Host.
+          if (!["inspectArtifact","importLatest","configureBuildImport"].includes(message.action)) {
+            this.lastAux=0;
+            await this.host.refresh();
+          }
+          this.update();
+        } catch (error) {
+          web.postMessage({notice:error.message || "操作后未能刷新，请检查网关。"});
+        } finally {
+          this.busy=false;
+          web.postMessage({done:true});
+        }
       }
     });
-    container.onDidDispose(()=>listener.dispose());
+    container.onDidDispose(()=>{
+      listener.dispose();
+      if (this.flash.views.delete(container)) this.flash.sync(this.focused && !this.disposed);
+    });
     web.html=`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
       <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${web.cspSource}; script-src 'nonce-${nonce}'">
       <meta name="viewport" content="width=device-width,initial-scale=1">
-      <link rel="stylesheet" href="${asset("workbench.css")}"></head>
+      ${styles("workbench.css")}${session ? styles("annotation-editor.css") : ""}</head>
       <body class="${session?"annotation-page":container===this.monitor?"monitor":full?"full":"side"}"><div id="notice" role="status"></div><main id="app" data-view="${container===this.monitor?"monitor":full?"full":"side"}">正在加载 SmartCar…</main>
-      <script nonce="${nonce}" src="${asset("workbench.js")}"></script></body></html>`;
+      ${script(session ? "annotation-editor.js" : "controls.js")}${script("workbench.js")}</body></html>`;
   }
   async focus(key) {
     this.focusKey=key;
@@ -196,39 +164,79 @@ class Dashboard {
     if(this.monitor) { this.update(); if(await this.monitor.webview.postMessage({focus:key}))this.focusKey=undefined; }
   }
 
-  layout() {
+  // Keep the old layout for offline tags and explicit migration.
+  bucket(d, name=this.host.schemeOptions().active) {
+    return "smartcar.layout."+JSON.stringify([d.device_id,d.active_index,name||null]);
+  }
+  legacy(d) {
+    const value=this.context.workspaceState.get(this.bucket(d));
+    return value ? JSON.parse(JSON.stringify(value)) : {groups:[],links:{}};
+  }
+  layout(d) {
     const p=this.host.schemeOptions();
-    if(!p.active || !Array.isArray(p.groups))return {server:false,groups:[],links:{}};
+    if(!p.active || !Array.isArray(p.groups))return this.legacy(d);
     const groups=p.groups.map(g=>({...g,variables:{...g.variables},log_sites:[...(g.log_sites||[])]}));
     const links={};
     for(const group of groups)for(const [key,ms] of Object.entries(group.variables))
       (links[key]??=[]).push({id:group.id,ms});
     return {server:true,groups,links};
   }
-  async apply(groups,c=this.host.snapshot) {
+  async apply(groups,c=this.host.snapshot,action="groups_apply") {
     const p=this.host.schemeOptions(c),d=this.host.selected(c);
     if(!p.active || !d.build_id || !Array.isArray(p.groups))throw new Error("缺少活动方案、固件或服务端分组");
     if(groups.length>32)throw new Error("每台设备最多 32 个组");
-    return this.host.change("groups_apply",{scheme:p.active,build_id:d.build_id,groups:groups.map((g,order)=>({
+    return this.host.change(action,{scheme:p.active,build_id:d.build_id,groups:groups.map((g,order)=>({
       ...g,order,build_id:g.build_id||d.build_id,enabled:g.enabled!==false,variables:g.variables||{},
       log_sites:g.log_sites||[],log_period_ms:g.log_period_ms??100,log_alarm:g.log_alarm??false
     }))},c);
   }
+  links(layout,row) {
+    if(layout.server)return layout.links[row.key]||[];
+    if(!row.persistent) return [];
+    const links=layout.links[row.key] || [];
+    if(links.length && min(links)===row.persistent) return links;
+    return [{id:"base",ms:row.persistent}];
+  }
   async membership(row, group, period) {
-    const {groups}=this.layout();
-    const target=groups.find(x=>x.id===group);
-    if(!target)throw new Error("分组已更改");
-    if(period===null)delete target.variables[row.key];else target.variables[row.key]=period;
-    return this.apply(groups);
+    const h=this.host,d=h.selected(),scheme=h.schemeOptions().active;
+    if(!scheme && group!=="base") throw new Error("请先选择方案");
+    const l=this.layout(d);
+    if(l.server){
+      const g=l.groups.find(x=>x.id===group);
+      if(!g)throw new Error("分组已更改");
+      if(period===null)delete g.variables[row.key];else g.variables[row.key]=period;
+      return this.apply(l.groups);
+    }
+    if(group!=="base"&&!l.groups.some(g=>g.id===group)) throw new Error("分组已更改");
+    const links=this.links(l,row).filter(g=>g.id!==group);
+    if(period!==null) links.push({id:group,ms:period});
+    const demand=links.length?min(links):null;
+    const bucket=this.bucket(d);
+    if(demand!==row.persistent) await h.changeWatch(row.key,demand,false,scheme);
+    if(links.length) l.links[row.key]=links; else delete l.links[row.key];
+    await this.context.workspaceState.update(bucket,l);
   }
   async group(m) {
-    const h=this.host,l=this.layout();
+    const h=this.host,d=h.selected(),l=this.layout(d);
     if(!h.schemeOptions().active) throw new Error("请先选择或创建方案。");
     const g=l.groups.find(g=>g.id===m.group);
     const c=h.snapshot;
     if(m.group&&!g)throw new Error("分组已更改");
-    if(!l.server)throw new Error("网关未提供共享分组");
-    if(m.action==="groupSettings" && g){
+    if(m.action==="migrate"){
+      const old=this.legacy(d);
+      const groups=[{id:"base",name:"默认组"},...old.groups].map(x=>({...x,variables:{}}));
+      for(const [key,ms] of Object.entries(h.schemeOptions().watch||c.watch?.[d.device_id]||{}))
+        for(const link of this.links(old,{key,persistent:ms})){
+          const target=groups.find(x=>x.id===link.id);
+          if(!target)throw new Error("旧分组引用已失效");
+          target.variables[key]=link.ms;
+        }
+      const bucket=this.bucket(d);
+      if(await vscode.window.showWarningMessage("迁移当前方案的本地分组到设备？",{modal:true},"迁移")!=="迁移")return;
+      await this.apply(groups,c,"groups_migrate");
+      return this.context.workspaceState.update(bucket,undefined);
+    }
+    if(m.action==="groupSettings" && l.server && g){
       if(m.move){
         const i=l.groups.indexOf(g),to=i+Math.sign(m.move);
         if(to<0||to>=l.groups.length)return;
@@ -250,16 +258,21 @@ class Dashboard {
       }
       return this.apply(l.groups,c);
     }
-    if(m.action==="deleteGroup"){
+    if(m.action==="deleteGroup" && l.server){
       if(await vscode.window.showWarningMessage("删除订阅组「"+g.name+"」及其变量和 LOG 订阅？",{modal:true},"删除")!=="删除")return;
       return this.apply(l.groups.filter(x=>x!==g),c);
     }
-    {
+    if(m.action==="deleteGroup"){
+      if(h.rows().some(v=>this.links(l,v).some(x=>x.id===m.group))) throw new Error("请先移出组内变量，其他分组会保留。");
+      l.groups=l.groups.filter(x=>x.id!==m.group);
+      for(const k in l.links) l.links[k]=l.links[k].filter(x=>x.id!==m.group);
+    } else {
       const name=label(m.name);
       if(l.groups.some(x=>x.name===name&&x!==g)||name==="默认组") throw new Error("分组名称重复");
       if(g)g.name=name;else l.groups.push({name,id:randomUUID(),enabled:false,default_enabled:false,log_enabled:false,default_log_enabled:false});
     }
-    return this.apply(l.groups,c);
+    if(l.server)return this.apply(l.groups,c);
+    await this.context.workspaceState.update(this.bucket(d),l);
   }
   async plan(m) {
     const h=this.host,c=h.snapshot,d=h.selected(),plans=h.schemeOptions();
@@ -313,54 +326,13 @@ class Dashboard {
     }
     if(m.action==="deletePlan"){
       if(await vscode.window.showWarningMessage("删除共享方案「"+current+"」？工作区 Watch、波形、Flash 与历史仍保留。",{modal:true},"删除")!=="删除")return;
-      return h.change("scheme_delete",{name:current},c);
+      await h.change("scheme_delete",{name:current},c);
+      return this.context.workspaceState.update(this.bucket(d,current),undefined);
     }
   }
-  async companion(file,index) {
-    const h=this.host,d=h.selected();
-    if(!d?.online || d.active_index!==index.digest)return;
-    const target=path.join(path.dirname(file),path.parse(file).name+"-log-index.json");
-    try {
-      const data=await readFile(target);
-      if(data.length>1048576)throw new Error("目录过大");
-      const catalog=JSON.parse(data.toString("utf8").replace(/^\uFEFF/,""));
-      if(catalog.build_id!==d.build_id||catalog.artifact_sha256!==index.artifact)throw new Error("目录与当前 AXF 不一致");
-      const view=await h.logs.read(d.device_id);
-      if(view.supported&&view.session_id===d.session_id&&catalog.sites?.some(site=>site.eligible)) {
-        this.log=await h.logs.update(view,"import",{index:catalog});
-        this.update();
-      }
-    }catch(e){if(e.code!=="ENOENT")vscode.window.showWarningMessage("配套 LOG 目录未导入："+e.message);}
-  }
-  async quickLog(file,line) {
-    const h=this.host, d=h.selected();
-    if(!d?.online)throw new Error("请先连接设备");
-    const view=await h.logs.read(d.device_id);
-    const matches=view.sites.filter(x=>x.source===file&&x.line===line);
-    if(matches.length!==1||view.session_id!==d.session_id) throw new Error("当前目录无法唯一匹配该行");
-    const site=matches[0], id=site.id;
-    const listening=view.temporary.includes(id);
-    await this.logToggle(id,!listening,view);
-  }
-
-  async logToggle(id,listening,sourceView) {
-    const h=this.host,d=h.selected();
-    if(!d?.online)throw new Error("请先连接设备");
-    let view=sourceView||await h.logs.read(d.device_id);
-    if(view.session_id!==d.session_id||!view.sites.some(site=>site.id===id))
-      throw new Error("LOG 目录或会话已切换");
-    const manual=new Set(view.temporary||[]);
-    if(listening)manual.add(id);else manual.delete(id);
-    const rules=view.temporary_rules||{};
-    const updated=await h.logs.update(view,"select",{sites:[...manual].sort((a,b)=>a-b),
-      period_ms:rules.period_ms??100,alarm:rules.alarm??false});
-    if(stamp(d)!==stamp(h.selected()))return;
-    if(listening)void h.logs.follow(updated);
-    this.log=await h.logs.read(d.device_id);
-    this.lastAux=Date.now();
-    this.update();
-    return this.log;
-  }
+  companion(file,index) { return this.logActions.companion(file,index); }
+  quickLog(file,line) { return this.logActions.quick(file,line); }
+  logToggle(id,listening,view) { return this.logActions.toggle(id,listening,view); }
 
   async chooseGroups(plans,title,member,placeHolder) {
     if(!plans.active||!plans.groups?.length)throw Error("请先在当前方案中新建分组");
@@ -391,72 +363,14 @@ class Dashboard {
       return {...g,variables};
     });
     await this.apply(groups,snapshot);
-    if(log)this.log=await h.logs.read(d.device_id);
+    if(log)return this.logActions.refresh({d,scope:m.scope,snapshot});
     this.update();
   }
 
-  async logSaveGroup(m) {
-    const h=this.host,d=h.selected(),snapshot=h.snapshot;
-    if(!d?.online)throw new Error("请先连接设备");
-    const plans=h.schemeOptions();
-    if(!plans.active||!Array.isArray(plans.groups))throw new Error("请先选择或新建方案");
-    const target=plans.groups.find(group=>group.id===m.group);
-    if(!target)throw new Error("请先选择目标分组");
-    const period=Number(m.period??target.log_period_ms??100);
-    if(!Number.isInteger(period)||period<1||period>65535)throw new Error("LOG 周期须为 1–65535 ms");
-    const alarm=m.alarm==null?!!target.log_alarm:!!m.alarm;
-    const groups=plans.groups.map(group=>{
-      if(group.id!==target.id)return group;
-      return {...group,log_period_ms:period,log_alarm:alarm};
-    });
-    await this.apply(groups,snapshot);
-    this.log=await h.logs.read(d.device_id);
-    this.lastAux=Date.now();
-    this.update();
-    return this.log;
-  }
+  logSaveGroup(message) { return this.logActions.saveGroup(message); }
+  logTempSettings(message) { return this.logActions.temporarySettings(message); }
+  logSetAll(listening) { return this.logActions.setAll(listening); }
 
-  async logTempSettings(m) {
-    const h=this.host,d=h.selected();
-    if(!d?.online)throw new Error("请先连接设备");
-    let view=await h.logs.read(d.device_id);
-    if(view.session_id!==d.session_id)throw new Error("设备会话已切换");
-    const sites=[...new Set(view.temporary||[])].sort((a,b)=>a-b);
-    if(!sites.length)throw new Error("请先勾选要临时监听的日志调用点");
-    const period=Number(m.period??view.temporary_rules?.period_ms??100);
-    if(!Number.isInteger(period)||period<1||period>65535)throw new Error("LOG 周期须为 1–65535 ms");
-    const alarm=m.alarm==null?!!view.temporary_rules?.alarm:!!m.alarm;
-    await h.logs.update(view,"select",{sites,period_ms:period,alarm});
-    this.log=await h.logs.read(d.device_id);
-    this.lastAux=Date.now();
-    this.update();
-    return this.log;
-  }
-
-  async logSetAll(listening) {
-    const h=this.host,d=h.selected();
-    if(!d?.online)throw new Error("请先连接设备");
-    let view=await h.logs.read(d.device_id);
-    if(listening){
-      const active=new Set(view.temporary||[]);
-      const add=view.sites.map(site=>site.id).filter(id=>!active.has(id));
-      if(add.length){
-        const rules=view.temporary_rules||{};
-        view=await h.logs.update(view,"select",{
-          sites:[...new Set([...(view.temporary||[]),...add])].sort((a,b)=>a-b),
-          period_ms:rules.period_ms??100,alarm:rules.alarm??false});
-      }
-    }else{
-      if(view.temporary?.length){
-        const rules=view.temporary_rules||{};
-        view=await h.logs.update(view,"select",{sites:[],period_ms:rules.period_ms??100,alarm:rules.alarm??false});
-      }
-    }
-    this.log=await h.logs.read(d.device_id);
-    this.lastAux=Date.now();
-    this.update();
-    return this.log;
-  }
   updateCatalog(d) {
     const h=this.host, snapshot=h.snapshot;
     const session=JSON.stringify([snapshot?.instance_id,stamp(d)]);
@@ -529,74 +443,90 @@ class Dashboard {
     this.polling=true;
     this.lastAux=Date.now();
     try {
-      const id=d.device_id, query="?device_id="+encodeURIComponent(id);
-      const scope=this.scope;
-      const [logs,flash]=await Promise.allSettled([this.host.logs.read(id),this.request("flash"+query)]);
-      if(scope!==this.scope || stamp(d)!==stamp(this.host.selected())) return;
-      this.log=logs.value?.session_id===d.session_id?logs.value:undefined;
+      const id=d.device_id;
+      const scope=this.scope, generation=this.logGeneration;
+      const current=()=>scope===this.scope && generation===this.logGeneration && stamp(d)===stamp(this.host.selected());
+      let logs;
+      try { logs=await this.host.logs.read(id); }
+      catch(error) {
+        if (current()) {
+          this.log=undefined;
+          this.logError="日志服务未启用或不可达 · "+error.message;
+        }
+        return;
+      }
+      if(!current())return;
+      this.log=matchesLog(logs,d)?logs:undefined;
       if(this.log && !this.log.sites.length && this.host.index?.artifact && this.discovery!==stamp(d)){
         this.discovery=stamp(d);
         try{
           const imported=await this.host.logs.discover(this.log,d,this.host.index);
-          if(scope!==this.scope || stamp(d)!==stamp(this.host.selected()))return;
+          if(!current()||!matchesLog(imported,d))return;
           this.log=imported;
-        }catch(e){if(scope===this.scope)this.logError=e.message;return;}
+        }catch(e){if(current())this.logError=e.message;return;}
       }
       if(this.log?.temporary?.length&&Date.now()-this.lastLogRenew>5000){
         try{
-          this.log=await this.host.logs.update(this.log,"renew");
+          const renewed=await this.host.logs.update(this.log,"renew");
+          if(!current()||!matchesLog(renewed,d))return;
+          this.log=renewed;
           this.lastLogRenew=Date.now();
         }catch{}
       }
-      this.logError=logs.reason?"日志服务未启用或不可达 · "+logs.reason.message:"";
-      this.auxiliary={
-        bootList:plansModel.bootList(flash.value,d),ledger:flash.value,flashError:flash.reason?.message,
-      };
+      if(!current())return;
+      this.logError="";
     }finally{this.polling=false;this.update();}
   }
   update(requestingView) {
+    if (this.disposed) return;
+    if (!this.resuming) this.flash.sync(this.focused);
+    else if (this.flash.active !== this.flash.target()) this.flash.sync(false);
     const h=this.host,d=h.selected(),snap=h.snapshot,plans=h.schemeOptions();
-    const scope=JSON.stringify([stamp(d),plans.active]);
+    const scope=JSON.stringify([snap?.instance_id,stamp(d),plans.active]);
     if(scope!==this.scope){
-      this.discovery=undefined;this.scope=scope; this.auxiliary={}; this.log=undefined;this.logError="";
-      this.lastAux=0;
+      this.discovery=undefined;this.scope=scope; this.log=undefined;this.logError="";
+      this.lastAux=0;this.lastLogRenew=0;this.logGeneration++;
       // A session change or a momentary host outage is not a reason to kill
       // the MCU output follower: it re-reads the current session on its own.
       // Only an authoritative snapshot with another selected device stops it.
       if(snap)h.logs.switchSession(d?.session_id,d?.device_id);
     }
     if(!d?.online)this.log=undefined;
-    if(d&&snap&&!this.polling&&(!this.lastAux||Date.now()-this.lastAux>=800)) void this.aux(d);
-    const layout=d?this.layout():{groups:[],links:{}};
+    if(d?.online&&snap&&!this.polling&&(!this.lastAux||Date.now()-this.lastAux>=800)) void this.aux(d);
+    const layout=d?this.layout(d):{groups:[]};
     this.updateCatalog(d);
     const annotations=this.annotationContext();
     const rows=h.rows().map(v=>({annotation:annotations.annotationAvailable?h.annotationSummary(v.key):null,key:v.key,name:v.name,file:v.file,line:v.line,type:v.type_name,
-      writable:v.writable,period:v.period,temporary:v.temporary,persistent:v.persistent,plot:v.plot,groups:layout.links[v.key]||[],
+      writable:v.writable,period:v.period,temporary:v.temporary,persistent:v.persistent,plot:v.plot,groups:this.links(layout,v),
       value:h.latest[v.key]??null,version:d.writes?.[v.key]?.version||0,mcpAllowed:snap?.mcp_allowed?.[d.device_id]?.[d.active_index]?.[v.key]===true}));
     const log=this.log;
     const sites=(log?.sites||[]).map(x=>{
       const key=x.key||(x.file_key==null?null:x.file_key+":"+x.line);
       const grouped=!!(log.group_sites?.includes(x.id)||log.merged?.sites?.[x.id]?.sources?.some(v=>v.kind==="group"));
-      const temp=log.temporary.includes(x.id);
-      return {id:x.id,key,file:x.source,line:x.line,name:x.format,grouped,temp,listening:temp,
+      const temp=!!log.temporary?.includes(x.id), saved=!!log.persistent?.includes(x.id);
+      return {id:x.id,key,file:x.source,line:x.line,name:x.format,grouped,temp,saved,listening:temp,
         groups:(log.groups||[]).filter(group=>(group.log_sites||[]).includes(key))
           .map(group=>({id:group.id,name:group.name,enabled:group.enabled!==false}))};
     });
     const lenses=JSON.stringify([scope,
       rows.filter(v=>v.temporary!=null||v.persistent!=null).map(v=>[v.key,v.persistent!=null,v.temporary!=null]),
-      sites.map(s=>[s.id,s.file,s.line,s.temp,s.grouped])]);
+      sites.map(s=>[s.id,s.file,s.line,s.temp,s.saved,s.grouped])]);
     if(this.lenses!==lenses){this.lenses=lenses;this.onLenses?.();}
     if(!this.visible&&!requestingView)return;
     const state={scope,mcp:h.mcp?.summary(),...annotations,revision:snap?.revision,edge:d?.edge_revision,connected:!!snap,connecting:h.connecting,
-      device:d?.name,online:!!d?.online,bound:!!d?.active_index,slots:d?.slots,minimum:d?.min_period||20,
+      device:d?.name || d?.device_id,online:!!d?.online,bound:!!d?.active_index && d.active_index===h.index?.digest,
+      transportLabel:d && transportLabel(d),registered:registeredDevice(d,h.index),connectionError:h.connectionError,
+      importAfterBuild:h.buildImport?.mode() || "ask",
+      buildImportSummary:h.buildImport?.summary?.() || "",
+      trusted:vscode.workspace.isTrusted !== false,slots:d?.slots,minimum:d?.min_period||20,
       protocol:d?.protocol,flash:!!d?.param_flash,plans:plans.names,active:plans.active,groups:layout.groups,rows,server:layout.server,groupsRevision:plans.groups_revision,
       catalog:this.catalog.map(plan=>({name:plan.name,error:plan.error,
         checked:this.selection.checked.has(plan.id||plan.name),
         groups:plan.groups.map(g=>({id:g.id,name:g.name,sites:g.log_sites||[],enabled:g.enabled!==false})),
         members:plansModel.members(plan.groups).map(m=>({...m,name:h.byKey?.get(m.key)?.name||m.key,
           displayName:annotations.annotationAvailable?h.annotationSummary(m.key)?.display_name:null}))})),
-      unmatched:plans.unmatched,
-      ...this.auxiliary,status:api.status(snap,d,h.health),
+      legacyGroups:d&&layout.server?this.legacy(d).groups.map(x=>x.name):[],unmatched:plans.unmatched,
+      ...this.flash.state,flashLoading:!!this.flash.pending || this.flash.verifying,status:api.status(snap,d,h.health),
       recovery:d&&h.recovery?.device===d.device_id?h.recovery:undefined,
       sites,temporaryLog:log?.temporary_rules,visibleGroups:layout.groups.filter(g=>g.enabled!==false).map(g=>g.id),
       logGroups:log?.groups||[],merged:log?.merged,rules:log?.rules,groupSites:log?.group_sites,logError:this.logError||log?.error||(log&&!log.supported?"当前固件未开启 LOG":""),
@@ -606,6 +536,7 @@ class Dashboard {
       const {scope,device,online,bound,minimum,flash,catalog,revision,edge,groupsRevision,groups,visibleGroups,active,server,
         sites,groupSites,logGroups,logError,merged,rules,temporaryLog}=state;
       this.monitor.webview.postMessage({state:{scope,device,online,bound,minimum,flash,catalog,revision,edge,groupsRevision,
+        connected:state.connected,registered:state.registered,connectionError:state.connectionError,trusted:state.trusted,status:state.status,...annotations,
         groups,visibleGroups,active,server,sites,groupSites,logGroups,logError,merged,rules,temporaryLog,
         rows:rows.filter(row=>row.temporary!=null||row.persistent!=null)}});
     }
@@ -614,15 +545,26 @@ class Dashboard {
   async act(m) {
     const h=this.host,d=h.selected(),a=m.action;
     if(a==="monitor")return vscode.commands.executeCommand("smartcar.watch.focus");
+    if(a==="inspectArtifact")return vscode.commands.executeCommand("elfAddress.inspectArtifact");
     if(a==="manage")return this.manage();
-    const commands=["connect","portMenu","select","import","bindIndex","logShow","logFilter","logSelect","logImport","open","joinEdge"];
+    if(a==="settings")return vscode.commands.executeCommand("workbench.action.openSettings","@ext:local-dev.elf-address-viewer");
+    if(a==="openDrive") {
+      if(!h.health?.capabilities?.includes("triggers"))throw new Error("当前网关不支持触屏控制。");
+      return command("openDrive");
+    }
+    const commands=["connect","portMenu","select","import","importLatest","configureBuildImport","bindIndex",
+      "logShow","logFilter","logSelect","logImport","open","joinEdge"];
     if(["mcpStart","mcpStop","mcpConfigure","mcpCopy"].includes(a))return command(a);
     if(a==="add"){
       if(m.scope!==this.scope)throw new Error("设备、固件或方案已切换");
       return command("add");
     }
+    if(a==="importLatest" && m.scope!==this.scope)throw new Error("设备、固件或方案已切换，请重新选择编译产物。");
     if(commands.includes(a))return command(a);
     if(m.scope!==this.scope)throw new Error("设备、固件或方案已切换");
+    if(a==="annotationGenerate")return h.annotationAI.run("single",m.target);
+    if(a==="annotationBatch")return h.annotationAI.run("batch");
+    if(a==="annotationJobs")return h.annotationAI.run("recent");
     if(a==="annotationOpen")return this.openAnnotation(m.target);
     if(a==="annotationRefresh")return h.refreshAnnotations();
     if(a==="reconnect"&&d)return h.reconnect(d);
@@ -630,33 +572,33 @@ class Dashboard {
     if(!d?.online)throw new Error("连接设备后再操作");
     if(m.groupsRevision!==h.schemeOptions().groups_revision||m.revision!==h.snapshot.revision||m.edge!==d.edge_revision)throw api.failure(409,"网关配置已变化");
     if(a==="flashRemove"){
-      const list=plansModel.bootList(this.auxiliary?.ledger,d);
+      const target=this.flash.target();
+      const list=plansModel.bootList(this.flash.state.ledger,d);
       const entry=list?.entries.find(e=>e.var_key===m.key && e.raw_hex===m.expected);
       const v=h.index?.variables.find(v=>v.key===m.key);
-      if(!entry||list.can_remove!==true||!v?.writable||v.address!==entry.address||
+      if(!target||!entry||list.can_remove!==true||!v?.writable||v.address!==entry.address||
         v.size!==entry.size||v.type_name!==entry.type_name||h.index.digest!==d.active_index)
         throw new Error("启动覆盖项已变化，请刷新");
       const captured=h.snapshot;
       if(await vscode.window.showWarningMessage("从 "+d.name+" 的 MCU 启动覆盖列表移除 "+v.name+"？当前 RAM 不变。",{modal:true},"移除")!=="移除")return;
-      if(stamp(d)!==stamp(h.selected()))throw new Error("设备已切换");
+      if(target!==this.flash.target())throw new Error("设备已切换");
       const control_id=(await h.change("control",{},captured)).control_id;
       if(!control_id)throw new Error("未取得调参权限");
       try{
-        if(stamp(d)!==stamp(h.selected())||!h.selected().online)throw new Error("设备已切换");
+        if(target!==this.flash.target())throw new Error("设备已切换");
         const result=await h.change("flash_remove",{control_id,key:v.key,index:d.active_index,
           build_id:d.build_id,expected_hex:entry.raw_hex});
-        const fresh=plansModel.bootList(await this.request("flash?"+new URLSearchParams({device_id:d.device_id})),d);
-        if(stamp(d)!==stamp(h.selected())||result.state!=="removed"||!fresh||
+        const fresh=await this.flash.verifyRemoval(target);
+        if(target!==this.flash.target()||result.state!=="removed"||!fresh||
            fresh.entries.some(e=>e.address===entry.address))throw new Error("车端移除尚未核实，请刷新");
         vscode.window.setStatusBarMessage("已从 MCU 启动覆盖列表移除 "+v.name,3500);
       }finally{
-        this.lastAux=0;
-        if(stamp(d)===stamp(h.selected()))await h.change("release",{control_id}).catch(()=>{});
+        if(target===this.flash.target())await h.change("release",{control_id}).catch(()=>{});
       }
       return;
     }
     if(a==="flashWatch"){
-      if(!(this.auxiliary?.bootList?.entries||this.auxiliary?.ledger?.records)?.some(r=>(r.var_key||r.key)===m.key) ||
+      if(!(this.flash.state.bootList?.entries||this.flash.state.ledger?.records)?.some(r=>(r.var_key||r.key)===m.key) ||
          h.index?.digest!==d.active_index || !h.index?.variables?.some(v=>v.key===m.key&&v.readable))
         throw new Error("Flash 变量与当前索引不匹配");
       await h.changeWatch(m.key,Math.max(d.min_period||1,20),true);
@@ -664,13 +606,12 @@ class Dashboard {
     }
     if(a==="togglePlan"||a==="saveMember")return this.planAction(m);
     if(["savePlan","createPlan","copyPlan","renamePlan","importPlan","exportPlan","load","deletePlan"].includes(a))return this.plan(m);
-    if(["group","deleteGroup","groupSettings"].includes(a))return this.group(m);
+    if(["group","deleteGroup","groupSettings","migrate"].includes(a))return this.group(m);
     if(a==="source"){
       const site=this.log?.sites.find(x=>x.id===m.key);
       if(!site) throw new Error("调用点已失效");
-      const suffix=site.source.replaceAll("\\","/").toLowerCase();
-      const files=(await vscode.workspace.findFiles("**/*.{c,h}")).filter(uri=>
-        uri.fsPath.replaceAll("\\","/").toLowerCase().endsWith("/"+suffix));
+      const files=(await vscode.workspace.findFiles("**/*.{c,h,cc,cpp,cxx,hpp,hh,hxx,C,H,S,s}"))
+        .filter(uri=>matchesSource(uri.fsPath,site.source));
       const file=files.length===1?files[0]:(await vscode.window.showQuickPick(files.map(uri=>({label:uri.fsPath,uri}))))?.uri;
       if(!files.length)throw new Error("在当前工作区找不到 "+site.source);
       if(file){
@@ -687,11 +628,12 @@ class Dashboard {
     if(a==="logSelectAll")return this.logSetAll(true);
     if(a==="logClearAll")return this.logSetAll(false);
     if(a==="log"){
-      const view=await h.logs.read(d.device_id);
-      if(view.session_id!==d.session_id||view.active_scheme!==this.log?.active_scheme||!view.sites.some(x=>x.id===m.key))
+      const target=this.logActions.capture();
+      const view=await this.logActions.read(target);
+      if(view.active_scheme!==this.log?.active_scheme||!view.sites.some(x=>x.id===m.key))
         throw new Error("LOG 目录或方案已切换");
-      this.log=await h.logs.toggle(view,m.key,m.enabled);
-      this.update();
+      await h.logs.toggle(view,m.key,m.group==="saved",m.enabled);
+      await this.logActions.refresh(target);
       return;
     }
     const row=h.rows().find(v=>v.key===m.key);

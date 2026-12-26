@@ -1,6 +1,6 @@
 #include "agent_image.h"
 #if AGENT_ENABLE_IMAGE
-#include <string.h>
+#include "agent_codec.h"
 
 #define HEADER_SIZE (28U)
 #define CHUNK_SIZE (AGENT_V2_MAX_PAYLOAD - HEADER_SIZE)
@@ -12,15 +12,6 @@ static uint64_t next_capture;
 static bool occupied;
 static uint8_t target_rate;
 static uint16_t sequence;
-
-static void pack(uint8_t *bytes, uint64_t value, unsigned size)
-{
-    unsigned i;
-    for (i = 0U; i < size; ++i)
-    {
-        bytes[i] = (uint8_t)(value >> (8U * i));
-    }
-}
 
 void Agent_ImageRate(uint8_t fps)
 {
@@ -83,14 +74,14 @@ bool Agent_ImagePoll(void)
     if (rate)
     {
         payload[0] = work.stream;
-        pack(payload + 1U, work.frame, 4U);
-        pack(payload + 5U, work.capture_us, 8U);
-        pack(payload + 13U, work.width, 2U);
-        pack(payload + 15U, work.height, 2U);
-        pack(payload + 17U, work.stride, 2U);
+        agent_write_u32_le(payload + 1U, work.frame);
+        agent_write_u64_le(payload + 5U, work.capture_us);
+        agent_write_u16_le(payload + 13U, work.width);
+        agent_write_u16_le(payload + 15U, work.height);
+        agent_write_u16_le(payload + 17U, work.stride);
         payload[19] = (uint8_t)work.format;
-        pack(payload + 20U, total, 4U);
-        pack(payload + 24U, offset, 4U);
+        agent_write_u32_le(payload + 20U, total);
+        agent_write_u32_le(payload + 24U, offset);
         memcpy(payload + HEADER_SIZE, work.data + offset, count);
         if (Agent_SendImageChunk(sequence++, payload, count + HEADER_SIZE) == 0)
         {

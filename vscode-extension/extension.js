@@ -3,15 +3,14 @@ const path = require("node:path");
 const vscode = require("vscode");
 
 let variables = [];
+let loadedDigest;
+let readSequence = 0;
 let variablesByFile = new Map();
 let codeLensChanged;
 let statusBar;
 let gatewayWatch;
 
-function normalizedPath(filePath) {
-  const normalized = filePath.replace(/\\/g, "/").replace(/^\.\//, "");
-  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
-}
+const {sourcePath: normalizedPath, matchesSource} = require("./source-paths");
 
 function entriesForFile(filePath, byFile = variablesByFile) {
   let key = normalizedPath(filePath);
@@ -25,13 +24,7 @@ function entriesForFile(filePath, byFile = variablesByFile) {
   return [];
 }
 
-function formatAddress(value) {
-  const address = typeof value === "string" ? Number.parseInt(value, 0) : Number(value);
-  if (!Number.isSafeInteger(address) || address < 0) {
-    return undefined;
-  }
-  return `0x${address.toString(16).toUpperCase().padStart(8, "0")}`;
-}
+const {LOGICAL_ARCH, registeredVariable, locationLabel, entriesForIndex} = require("./index-locations");
 
 // -- variable annotations (VS Code data/command layer) ----------------------
 // Everything below reads the annotation cache synchronously from GatewayWatch
@@ -65,12 +58,14 @@ function escapeMarkdown(value) {
 
 function annotationSummaryFor(variable) {
   if (!gatewayWatch || typeof gatewayWatch.annotationSummary !== "function" || !variable?.key) return null;
+  if (loadedDigest && gatewayWatch.index?.digest !== loadedDigest) return null;
   return gatewayWatch.annotationSummary(variable.key) || null;
 }
 
 function annotationTargetFor(variable) {
   if (!gatewayWatch || gatewayWatch.annotationAvailable !== true ||
       typeof gatewayWatch.annotationTarget !== "function" || !variable?.key) return null;
+  if (loadedDigest && gatewayWatch.index?.digest !== loadedDigest) return null;
   return gatewayWatch.annotationTarget(variable.key) || null;
 }
 
@@ -145,6 +140,7 @@ function createHover(document, position) {
 }
 
 function variableScopeLabel(variable) {
+  if (registeredVariable(variable)) return "车控程序注册";
   return variable.scope === "global" ? "文件作用域" : "函数作用域固定地址";
 }
 
@@ -173,6 +169,7 @@ function indexByFile(entries) {
 }
 
 async function loadIndexFrom(indexPath, context, showNotice = true) {
+  const sequence = ++readSequence;
   let parsed;
   try {
     parsed = JSON.parse((await fs.promises.readFile(indexPath, "utf8")).replace(/^\uFEFF/, ""));
@@ -191,18 +188,15 @@ async function loadIndexFrom(indexPath, context, showNotice = true) {
     return false;
   }
 
-  variables = entries.filter((variable) =>
-    variable &&
-    typeof variable.name === "string" &&
-    typeof variable.file === "string" &&
-    Number.isInteger(Number(variable.line)) &&
-    Number(variable.line) > 0 &&
-    formatAddress(variable.address)
-  ).map((variable) => ({ ...variable, read_only: variable.read_only ?? (variable.writable === false) }));
+  if (sequence !== readSequence) return false;
+  loadedDigest = parsed?.digest;
+  variables = entriesForIndex(parsed,entries);
   variablesByFile = indexByFile(variables);
   await context.workspaceState.update("elfAddress.indexPath", indexPath);
-  statusBar.text = `ELF: ${variables.length}`;
-  const artifactName = parsed?.display_file || (parsed && typeof parsed.artifact === "string"
+  if (sequence !== readSequence) return false;
+  const registered = parsed?.arch === LOGICAL_ARCH;
+  statusBar.text = (registered ? "注册变量 " : "ELF ") + variables.length;
+  const artifactName = registered ? "Linux 车控程序" : parsed?.display_file || (parsed && typeof parsed.artifact === "string"
     ? path.basename(parsed.artifact)
     : path.basename(indexPath));
   const sha = parsed?.artifact_sha256 ?? (parsed?.digest ? parsed.artifact : undefined);
@@ -212,28 +206,28 @@ async function loadIndexFrom(indexPath, context, showNotice = true) {
 
   if (showNotice) {
     vscode.window.showInformationMessage(
-      `已加载 ${variables.length} 个 ELF 地址项，来源 ${artifactName}。`,
+      `已加载 ${variables.length} 个${registered ? "注册变量" : " ELF 地址项"}，来源 ${artifactName}。`,
     );
   }
   return true;
 }
 
-async function cacheGatewayIndex(index, context, artifactPath) {
+async function cacheGatewayIndex(index, context, artifactPath, {quiet = false} = {}) {
   if (!/^[a-f0-9]{64}$/.test(index.digest)) throw new Error("网关索引标识无效。");
   const directory = path.join(context.globalStorageUri.fsPath, "elf-address-index");
   const indexPath = path.join(directory, `${index.digest}.json`);
-  if (!artifactPath && context.workspaceState.get("elfAddress.indexPath") === indexPath && variables.length) return;
+  if (!artifactPath && loadedDigest === index.digest && variables.length) return;
   await fs.promises.mkdir(directory, { recursive: true });
   if (artifactPath || !fs.existsSync(indexPath)) {
     await fs.promises.writeFile(indexPath, JSON.stringify({...index, display_file: artifactPath && path.basename(artifactPath)}));
   }
-  await loadIndexFrom(indexPath, context, !!artifactPath);
+  await loadIndexFrom(indexPath, context, !!artifactPath && !quiet);
 }
 
-async function chooseInput(context) {
+async function chooseInput(context, offline = false) {
   const selected = await vscode.window.showOpenDialog({
     canSelectMany: false,
-    openLabel: "选择 ELF、AXF 或地址索引",
+    openLabel: offline ? "离线查看，不导入网关" : "选择 ELF、AXF 或地址索引",
     filters: {
       "ELF/AXF": ["axf", "elf"],
       "地址索引": ["json"],
@@ -250,9 +244,10 @@ async function chooseInput(context) {
   }
 
   try {
-    await gatewayWatch.importArtifact(inputPath);
+    if (offline) await gatewayWatch.inspectArtifact(inputPath);
+    else await gatewayWatch.importArtifact(inputPath);
   } catch (error) {
-    vscode.window.showErrorMessage(`ELF 导入失败。${error.message}`);
+    vscode.window.showErrorMessage((offline ? "本机解析失败。" : "ELF 导入失败。") + error.message);
   }
 }
 
@@ -268,7 +263,8 @@ function createCodeLens(document) {
     if (!byLine.has(line)) byLine.set(line, []);
     byLine.get(line).push(variable);
   }
-  const watched = new Set(gatewayWatch?.rows().filter(v => v.temporary != null).map(v => v.key));
+  const matchesActive = !loadedDigest || loadedDigest === gatewayWatch?.index?.digest;
+  const watched = new Set(matchesActive ? gatewayWatch?.rows().filter(v => v.temporary != null).map(v => v.key) : []);
   const lenses = [];
   for (const [line, entries] of byLine) {
     const single = entries.length === 1 ? entries[0] : null;
@@ -278,21 +274,29 @@ function createCodeLens(document) {
     const annotated = Boolean(annotation && target);
     const label = annotated ? annotationLabel(annotation) : "";
     const title = single
-      ? [formatAddress(single.address), label, label && annotation.display_name === single.name ? "" : single.name].filter(Boolean).join("  ")
-      : `查看 ${entries.length} 个地址…`;
+      ? [locationLabel(single), label, label && annotation.display_name === single.name ? "" : single.name].filter(Boolean).join("  ")
+      : `查看 ${entries.length} 个${entries.every(registeredVariable) ? "注册变量" : "地址"}…`;
     lenses.push(new vscode.CodeLens(range, {
       title: `$(symbol-field) ${title}`,
-      tooltip: "查看 ELF 地址、复制或添加到网关 Watch",
+      tooltip: entries.every(registeredVariable) ? "查看程序注册的槽位或添加到监听" : "查看 ELF 地址、复制或添加到监听",
       command: "elfAddress.openDeclaration",
       arguments: [entries],
     }));
     const usable = entries.filter(v => v.readable ?? (v.fully_resolved && [1,2,4].includes(Number(v.size))));
-    if (usable.length) {
+    if (usable.length && matchesActive) {
       const n = usable.filter(v => watched.has(v.key)).length;
       lenses.push(new vscode.CodeLens(range, {
         title: usable.length > 1 ? (n ? "✓ 手动监看 " + n + " 项 · 选成员" : "＋ 手动监看成员") : n ? "✓ 手动监看中" : "＋ 手动监看",
         tooltip: "点击添加或取消手动监看，不改变方案和分组",
         command: "elfAddress.watchDeclaration", arguments:[usable],
+      }));
+    }
+    if (matchesActive && target && !annotation && gatewayWatch?.annotationAI?.available &&
+        gatewayWatch.annotationCache?.loaded && !gatewayWatch.annotationError && vscode.workspace.isTrusted) {
+      lenses.push(new vscode.CodeLens(range, {
+        title: "$(sparkle) AI 标注",
+        tooltip: "确认模型和发送内容后，为此变量补全标注",
+        command: "rt1064Agent.gateway.generateAnnotation", arguments: [target],
       }));
     }
   }
@@ -301,7 +305,7 @@ function createCodeLens(document) {
   for (const site of logs?.sites || []) {
     const name = normalizedPath(site.source);
     const line = site.line - 1;
-    if (!(file === name || file.endsWith("/"+name)) || line < 0 || line >= document.lineCount ||
+    if (!matchesSource(file, name) || line < 0 || line >= document.lineCount ||
         !/\bLOG\s*\(/.test(document.lineAt(line).text)) continue;
     const on = logs.temporary.includes(site.id);
     lenses.push(new vscode.CodeLens(new vscode.Range(line,0,line,0), {
@@ -315,14 +319,21 @@ function createCodeLens(document) {
 
 async function openDeclaration(entries) {
   const variable = entries.length === 1 ? entries[0] : (await vscode.window.showQuickPick(
-    entries.map((item) => ({label: item.name, description: formatAddress(item.address), variable: item})),
+    entries.map((item) => ({label: item.name, description: locationLabel(item), variable: item})),
     {placeHolder: "搜索数组元素或结构体成员", matchOnDescription: true},
   ))?.variable;
   if (!variable) return;
 
-  const address = formatAddress(variable.address);
+  const address = locationLabel(variable);
   const readable = variable.readable ?? (variable.fully_resolved && [1, 2, 4].includes(Number(variable.size)));
-  if (!readable) return copyAddress(address, variable.name);
+  if (registeredVariable(variable)) {
+    const actions = readable && (!loadedDigest || gatewayWatch?.index?.digest === loadedDigest) ? ["添加到临时监听", "复制变量名"] : ["复制变量名"];
+    const action = await vscode.window.showQuickPick(actions,{placeHolder: variable.name + " · " + address});
+    if (action === "复制变量名") return vscode.env.clipboard.writeText(variable.name);
+    if (action === "添加到临时监听") return watchVariable(variable);
+    return;
+  }
+  if (!readable || (loadedDigest && loadedDigest !== gatewayWatch?.index?.digest)) return copyAddress(address, variable.name);
   const action = await vscode.window.showQuickPick(["添加到网关 Watch", "复制地址"], {
     placeHolder: `${variable.name}  ${address}`,
   });
@@ -359,7 +370,7 @@ async function variableAtCursor(activeVariables) {
 
   const name = sourceNameAtCursor(editor);
   if (!name) {
-    vscode.window.showInformationMessage("光标处没有固定地址的变量或成员。");
+    vscode.window.showInformationMessage("光标处没有可识别的变量或成员。");
     return undefined;
   }
 
@@ -375,7 +386,7 @@ async function variableAtCursor(activeVariables) {
       variable.name.startsWith(`${name}[`));
 
   if (!matches.length) {
-    vscode.window.showInformationMessage(`索引中没有 ${name} 的固定 ELF 地址。`);
+    vscode.window.showInformationMessage(`当前索引中没有 ${name}。`);
     return undefined;
   }
   if (matches.length === 1) {
@@ -384,7 +395,7 @@ async function variableAtCursor(activeVariables) {
 
   const selection = await vscode.window.showQuickPick(
     matches.map((variable) => ({
-      label: `${variable.name}  ${formatAddress(variable.address)}`,
+      label: `${variable.name}  ${locationLabel(variable)}`,
       description: `${variableScopeLabel(variable)}${variable.read_only ? " · 只读" : ""}`,
       detail: `${variable.file}:${variable.line}`,
       variable,
@@ -397,7 +408,11 @@ async function variableAtCursor(activeVariables) {
 async function copyAddressAtCursor() {
   const variable = await variableAtCursor();
   if (variable) {
-    await copyAddress(formatAddress(variable.address), variable.name);
+    if (registeredVariable(variable)) {
+      vscode.window.showInformationMessage(variable.name + " 使用" + locationLabel(variable) + "，车控程序不提供原生地址。");
+      return;
+    }
+    await copyAddress(locationLabel(variable), variable.name);
   }
 }
 
@@ -426,7 +441,7 @@ async function watchVariableAtCursor() {
 
 async function findVariable() {
   if (!variables.length) {
-    vscode.window.showInformationMessage("请先加载 ELF 地址索引。");
+    vscode.window.showInformationMessage("请先加载 ELF 地址索引或连接已注册变量的程序。");
     return;
   }
 
@@ -434,7 +449,7 @@ async function findVariable() {
     typeof gatewayWatch.annotationSummary === "function";
   const selection = await vscode.window.showQuickPick(
     variables.map((variable) => {
-      const annotation = annotationsEnabled ? gatewayWatch.annotationSummary(variable.key) : null;
+      const annotation = annotationsEnabled ? annotationSummaryFor(variable) : null;
       const displayName = annotation && typeof annotation.display_name === "string" && annotation.display_name.trim()
         ? annotation.display_name.trim() : "";
       const unit = annotation && typeof annotation.unit === "string" && annotation.unit.trim()
@@ -453,7 +468,7 @@ async function findVariable() {
         unit,
         annotationDescription,
         enums,
-        formatAddress(variable.address),
+        locationLabel(variable),
         variableScopeLabel(variable),
         variable.read_only ? "只读" : "",
       ].filter(Boolean).join(" · ");
@@ -481,7 +496,7 @@ async function findVariable() {
       const suffix = normalizedPath(variable.file);
       const basename = path.posix.basename(suffix).replace(/[*?\[\]{}]/g, (character) => `[${character}]`);
       const candidates = (await vscode.workspace.findFiles(`**/${basename}`)).filter((uri) =>
-        normalizedPath(uri.fsPath).endsWith(`/${suffix}`));
+        matchesSource(uri.fsPath, suffix));
       if (!candidates.length) throw new Error(`工作区中找不到 ${variable.file}。`);
       if (candidates.length === 1) [file] = candidates;
       else {
@@ -525,22 +540,31 @@ function activate(context) {
   }
 
   statusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
-  statusBar.text = "ELF: 选择文件";
+  statusBar.text = "ELF 选择文件";
   statusBar.tooltip = "选择 .axf、.elf 或已生成的地址索引 JSON";
   statusBar.command = "elfAddress.loadIndex";
   statusBar.show();
   context.subscriptions.push(statusBar, codeLensChanged);
   const { GatewayWatch } = require("./gateway-watch");
-  gatewayWatch = new GatewayWatch(context, variableAtCursor, (index, file) => cacheGatewayIndex(index, context, file), () => codeLensChanged.fire());
+  gatewayWatch = new GatewayWatch(context, variableAtCursor, (index, file, options) => cacheGatewayIndex(index, context, file, options), () => codeLensChanged.fire());
 
   context.subscriptions.push(
     vscode.commands.registerCommand("elfAddress.watchDeclaration", async entries => {
       const v = entries.length === 1 ? entries[0] : (await vscode.window.showQuickPick(
-        entries.map(variable => ({label:variable.name, description:formatAddress(variable.address), variable})),
+        entries.map(variable => ({label:variable.name, description:locationLabel(variable), variable})),
         {placeHolder:"选择要添加或取消手动监看的成员"}))?.variable;
       if (v) await vscode.commands.executeCommand("rt1064Agent.gateway.quickWatch", v);
     }),
     vscode.commands.registerCommand("elfAddress.loadIndex", () => chooseInput(context)),
+    vscode.commands.registerCommand("elfAddress.inspectArtifact", () => chooseInput(context, true)),
+    vscode.commands.registerCommand("elfAddress.useDeviceIndex", async () => {
+      const index = gatewayWatch.index;
+      if (!index || gatewayWatch.selected()?.active_index !== index.digest) {
+        return vscode.window.showInformationMessage("请先连接已绑定索引的设备。");
+      }
+      try { await cacheGatewayIndex(index,context); }
+      catch (error) { vscode.window.showErrorMessage("读取设备索引失败。" + error.message); }
+    }),
     vscode.commands.registerCommand("elfAddress.selectVariable", findVariable),
     vscode.commands.registerCommand("elfAddress.copyAtCursor", copyAddressAtCursor),
     vscode.commands.registerCommand("elfAddress.copyAddress", copyAddress),

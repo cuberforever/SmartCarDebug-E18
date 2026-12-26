@@ -1,37 +1,55 @@
+param([string]$UV4 = "")
+
 $ErrorActionPreference = "Stop"
 
 $Root = Split-Path -Parent $PSScriptRoot
-$CmsisToolboxBin = if ($env:CMSIS_TOOLBOX_BIN) {
-    $env:CMSIS_TOOLBOX_BIN
-} else {
-    "$HOME/.vscode/extensions/arm.cmsis-csolution-1.70.0-win32-x64/tools/cmsis-toolbox/bin"
+$Artifacts = Join-Path $env:USERPROFILE ".vcpkg\artifacts"
+$Extensions = Join-Path $env:USERPROFILE ".vscode\extensions"
+
+function Find-E18ToolDirectory {
+    param([string]$Executable, [string]$Setting, [string[]]$Candidates)
+    $override = [Environment]::GetEnvironmentVariable($Setting)
+    if ($override) {
+        $path = Join-Path $override $Executable
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+            throw "$Setting does not contain $Executable ($override)"
+        }
+        return $override
+    }
+    foreach ($pattern in $Candidates) {
+        $match = Get-ChildItem -Path $pattern -File -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+        if ($match) { return $match.DirectoryName }
+    }
+    $command = Get-Command $Executable -CommandType Application -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if ($command) { return (Split-Path -Parent $command.Source) }
+    throw "$Executable not found. Set $Setting to its containing directory."
 }
-$Ac6Bin = if ($env:AC6_TOOLCHAIN_6_24_0) {
-    $env:AC6_TOOLCHAIN_6_24_0
-} else {
-    "$HOME/.vcpkg/artifacts/2139c4c6/compilers.arm.armclang/6.24.0/bin"
+
+# Prefer explicitly selected tools, then the project's vcpkg versions and
+# installed CMSIS extension. Never depend on a particular account or cache ID.
+$Ac6Bin = Find-E18ToolDirectory "armclang.exe" "AC6_TOOLCHAIN_6_24_0" @(
+    "$Artifacts\*\compilers.arm.armclang\6.24.0\bin\armclang.exe"
+)
+if ($UV4) {
+    & (Join-Path $PSScriptRoot "build-mdk.ps1") -UV4 $UV4 -Ac6Bin $Ac6Bin
+    return
 }
-$NinjaDir = if ($env:NINJA_DIR) {
-    $env:NINJA_DIR
-} else {
-    "$HOME/.vcpkg/artifacts/2139c4c6/tools.ninja.build.ninja/1.12.1"
-}
+
+$CmsisToolboxBin = Find-E18ToolDirectory "cbuild.exe" "CMSIS_TOOLBOX_BIN" @(
+    "$Extensions\arm.cmsis-csolution-*\tools\cmsis-toolbox\bin\cbuild.exe",
+    "$Artifacts\*\tools.open.cmsis.pack.cmsis.toolbox\*\bin\cbuild.exe"
+)
+$NinjaDir = Find-E18ToolDirectory "ninja.exe" "NINJA_DIR" @(
+    "$Artifacts\*\tools.ninja.build.ninja\1.12.1\ninja.exe"
+)
 $Ninja = Join-Path $NinjaDir "ninja.exe"
 $Cbuild = Join-Path $CmsisToolboxBin "cbuild.exe"
 
-if (-not (Test-Path $Cbuild)) {
-    throw "cbuild.exe not found: $Cbuild"
-}
-if (-not (Test-Path $Ac6Bin)) {
-    throw "ARM Compiler 6 path not found: $Ac6Bin"
-}
-if (-not (Test-Path $Ninja)) {
-    throw "ninja.exe not found: $Ninja"
-}
-
 $env:AC6_TOOLCHAIN_6_24_0 = $Ac6Bin
 $env:CMSIS_TOOLBOX_BIN = $CmsisToolboxBin
-$env:PATH = "$NinjaDir;$Ac6Bin;$env:PATH"
+$env:PATH = "$CmsisToolboxBin;$NinjaDir;$Ac6Bin;$env:PATH"
 $env:CMAKE_MAKE_PROGRAM = $Ninja
 
 $Log = Join-Path $Root "build.log"

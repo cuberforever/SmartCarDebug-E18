@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 from collections import Counter, deque
 from dataclasses import dataclass
-from hashlib import sha256
 import hmac
 import ipaddress
 import math
@@ -138,11 +137,44 @@ class RemoteHTTPError(ValueError):
         super().__init__(str(detail or f"Edge HTTP {self.status}"))
 
 
+async def _edge_addresses(endpoint, authenticated):
+    url = urlsplit(endpoint)
+    if (url.scheme not in {"http", "https"} or not url.hostname or url.username or url.password
+            or url.path or url.query or url.fragment or (authenticated and url.scheme != "https")):
+        raise ValueError("请输入车端 HTTPS 地址。HTTP 仅可用于免凭据预览。")
+    loop = asyncio.get_running_loop()
+    targets = await loop.getaddrinfo(url.hostname, url.port or (443 if url.scheme == "https" else 80),
+                                     type=socket.SOCK_DGRAM)
+    addresses = {target[4][0] for target in targets}
+    if not addresses or not all(ipaddress.ip_address(addr).is_private for addr in addresses):
+        raise ValueError("仅允许连接专用局域网 Edge")
+    return addresses
+
+
+async def discover_edge(endpoint, ca, authenticated=False):
+    """Use the same private-address and certificate checks for discovery and pairing."""
+    base = endpoint.rstrip("/")
+    await _edge_addresses(base, authenticated)
+    context = ssl.create_default_context(cafile=ca or None)
+    async with httpx.AsyncClient(timeout=8, verify=context, trust_env=False) as client:
+        response = await client.get(base + "/api/v1/health")
+        response.raise_for_status()
+        health = response.json()
+        if not isinstance(health, dict) or health.get("mode") != "edge":
+            raise ValueError("目标没有返回有效的 Edge 信息")
+        return health
+
+
 class RemoteTransport(asyncio.DatagramProtocol):
-    def __init__(self, endpoint, alias, edge_id, token, ca):
+    def __init__(self, endpoint, alias, edge_id, token, ca, *, linux_target=False):
+        from .edge_targets import LINUX_PATH
+
+        self.target_path = LINUX_PATH if linux_target else ""
+        self.targets = None
+        self.source_transport = "local_socket" if linux_target else "usb_cdc"
         self.endpoint, self.alias, self.edge_id, self.token = endpoint.rstrip("/"), alias, edge_id, token
         tls = ssl.create_default_context(cafile=ca) if ca else ssl.create_default_context()
-        self.http = httpx.AsyncClient(base_url=self.endpoint + "/api/v1/", timeout=3, verify=tls,
+        self.http = httpx.AsyncClient(base_url=self.endpoint + self.target_path + "/api/v1/", timeout=3, verify=tls,
                                       trust_env=False, headers={"Authorization": f"Bearer {token}"} if token else {})
         self.remote = {}
         self.snapshot = {}
@@ -170,22 +202,25 @@ class RemoteTransport(asyncio.DatagramProtocol):
         self.closed = False
 
     async def connect(self):
-        url = urlsplit(self.endpoint)
-        if (url.scheme not in {"http", "https"} or not url.hostname or url.username or url.password
-                or url.path or url.query or url.fragment or (self.token and url.scheme != "https")):
-            raise ValueError("请输入车端 HTTPS 地址。HTTP 仅可用于免凭据预览。")
+        self.peer_ips = await _edge_addresses(self.endpoint, bool(self.token))
         loop = asyncio.get_running_loop()
-        targets = await loop.getaddrinfo(url.hostname, url.port or (443 if url.scheme == "https" else 80),
-                                         type=socket.SOCK_DGRAM)
-        self.peer_ips = {target[4][0] for target in targets}
-        if not self.peer_ips or not all(ipaddress.ip_address(addr).is_private for addr in self.peer_ips):
-            raise ValueError("仅允许连接专用局域网 Edge")
         health = await self.request("GET", "health")
         if (health.get("mode"), health.get("api_version"), health.get("service"), health.get("edge_id")) != (
                 "edge", 1, "smartcar-debug", self.edge_id):
             raise ValueError("远端服务、API 版本或车辆身份不匹配")
         if health.get("mcu_handshake") != "v2-direct":
             raise ValueError("请将 Edge 更新到支持 v2 直握手的版本")
+        if self.token and health.get("paired") is not True:
+            raise ValueError("车端配对凭据无效，请核对该板的配对配置")
+        if "local_socket" in (health.get("capabilities") or []):
+            self.source_transport = "local_socket"
+        self.targets = health.get("targets")
+        if self.targets is not None:
+            if (self.target_path or not isinstance(self.targets, list) or len(self.targets) != 2
+                    or any(not isinstance(item, dict) for item in self.targets)
+                    or [(t.get("kind"), t.get("edge_id")) for t in self.targets] !=
+                    [("mcu", self.edge_id), ("linux", self.edge_id + "-linux")]):
+                raise ValueError("车端返回的设备身份无效")
         await self.refresh()
         if self.token:
             family = socket.AF_INET if any(":" not in host for host in self.peer_ips) else socket.AF_INET6
@@ -213,6 +248,25 @@ class RemoteTransport(asyncio.DatagramProtocol):
             detail = payload.get("detail") if isinstance(payload, dict) else None
             raise RemoteHTTPError(result.status_code, detail)
         return result.json()
+
+    async def index_target(self, session_id, *, revision=None):
+        """Pin an upload to the Edge-local MCU, independently of the poll cache."""
+        key = self.remote.get("device_id")
+        instance = self.snapshot.get("instance_id")
+        fresh = await self.request("GET", "workspace")
+        devices = fresh.get("devices", [])
+        target = devices[0] if len(devices) == 1 else {}
+        if (not key or not session_id or not self.online or self.session != session_id
+                or fresh.get("selected") != key or target.get("device_id") != key
+                or not target.get("online") or target.get("session_id") != session_id
+                or target.get("transport") == "local_socket" or fresh.get("instance_id") != instance):
+            raise RemoteHTTPError(409, "车端 MCU 已离线或设备会话已切换，取消上传索引")
+        if revision is not None and fresh.get("revision") != revision:
+            raise RemoteHTTPError(409, "车端方案版本已更新")
+        params = {"device_id": key, "session_id": session_id}
+        if instance:
+            params["instance_id"] = instance
+        return params
 
     async def refresh(self):
         start = time.monotonic()

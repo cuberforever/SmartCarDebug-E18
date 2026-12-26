@@ -1,6 +1,6 @@
 const {test}=require("node:test");
 const assert=require("node:assert/strict");
-const {Selection,edit,catalog,members}=require("../../gateway/smartcar_debug/web/watch-plans");
+const {Selection,edit,catalog,members}=require("../watch-model");
 
 const plan=(name,variables)=>({name,groups:[{id:name,name,variables}]});
 

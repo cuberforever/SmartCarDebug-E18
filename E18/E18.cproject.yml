@@ -109,9 +109,23 @@ project:
       category: header
   - group: code
     files:
+    - file: code/core/agent.h
+      category: header
+    - file: code/core/agent_config.h
+      category: header
+    - file: code/core/agent_hooks.h
+      category: header
     - file: code/core/agent_port.h
       category: header
-    - file: code/core/agent.h
+    - file: code/core/agent_codec.h
+      category: header
+    - file: code/core/agent_memory.h
+      category: header
+    - file: code/port/rt1064/agent_port_rt1064.h
+      category: header
+    - file: code/core/agent_log.h
+      category: header
+    - file: code/core/agent_image.h
       category: header
     # Generated before compile by the GenerateBuildId execute step. Listing it
     # here makes the project build depend on that step.
@@ -119,12 +133,29 @@ project:
       category: header
     - file: code/core/agent_image.c
       category: sourceC
+      optimize: size
+      misc:
+      - C:
+        - -mno-global-merge
     - file: code/core/agent.c
       category: sourceC
+      # Avoid duplicating the frame encoder and large dispatch branches at -O1.
+      optimize: size
+      misc:
+      - C:
+        - -mno-global-merge
     - file: code/core/agent_log.c
       category: sourceC
+      optimize: size
+      misc:
+      - C:
+        - -mno-global-merge
     - file: code/port/rt1064/agent_port.c
       category: sourceC
+      optimize: size
+      misc:
+      - C:
+        - -mno-global-merge
     - file: code/core/flash/flash_store.c
       category: sourceC
     - file: code/port/rt1064/flash_store_rt1064.c
@@ -858,4 +889,8 @@ project:
     - file: cmsis_dsp/source/FilteringFunctions/arm_fir_f32.c
       category: sourceC
     - file: cmsis_dsp/source/FilteringFunctions/arm_fir_init_f32.c
+      category: sourceC
+    - file: cmsis_dsp/source/QuaternionMathFunctions/arm_quaternion_product_single_f32.c
+      category: sourceC
+    - file: cmsis_dsp/source/QuaternionMathFunctions/arm_quaternion_normalize_f32.c
       category: sourceC

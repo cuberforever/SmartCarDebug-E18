@@ -1,5 +1,7 @@
 param(
-    [string]$Verify = ""
+    [string]$Verify = "",
+    [ValidateSet("CMSIS", "MDK")]
+    [string]$ProjectFormat = "CMSIS"
 )
 
 $ErrorActionPreference = "Stop"
@@ -15,7 +17,7 @@ $Output = Join-Path $Root "code\smartcar_build_id.h"
 # Firmware/agent and user sources plus the linker script and build configuration
 # below. Vendor/toolchain sources under libraries/, freertos/ and cmsis_dsp/
 # are treated as pinned inputs; see docs/porting/rt1064.txt before changing
-# them. New source files under the selected port, core or E18/user are picked up automatically.
+# them. New source files under the core, selected port or E18/user are picked up automatically.
 $SourceRoots = @(
     "E18/code/core",
     "E18/code/port/rt1064",
@@ -34,6 +36,15 @@ $ConfigFiles = @(
 )
 $Generated = "E18/code/smartcar_build_id.h"
 $Domain = "smartcar-build-id-v1"
+if ($ProjectFormat -eq "MDK") {
+    # The legacy uVision project has different defines, packing and source
+    # selections. Never reuse the CMSIS identity for this separate build.
+    $Domain = "smartcar-build-id-mdk-v1"
+    $ConfigFiles = @(
+        "E18/mdk/rt1064.uvprojx",
+        "E18/mdk/scf/MIMXRT1064xxxxx_flexspi_nor.scf"
+    )
+}
 
 function Get-Sha256Hex([byte[]]$Bytes) {
     $sha = [System.Security.Cryptography.SHA256]::Create()
@@ -72,9 +83,8 @@ if ($files.Count -eq 0) {
     throw "Build ID input set is empty"
 }
 
-# Path and content are both hashed so renaming or editing a file changes the
-# fingerprint. Newline is always LF so the manifest is independent of Git's
-# CRLF checkout settings.
+# Only the manifest separators are normalized to LF. Source hashes cover the
+# exact bytes used for this build, including any checkout line-ending changes.
 $manifest = New-Object System.Text.StringBuilder
 [void]$manifest.Append($Domain).Append("`n")
 foreach ($rel in $files) {

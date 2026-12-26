@@ -18,6 +18,7 @@ Get-Content E18/build.log -Tail 12
 - `user/src/main.c` 初始化板卡，调用 `Agent_PortStart()`，再启动业务任务和调度器。不要在业务任务中重复读取 Agent 的 USB 字节流。
 - `code/port/rt1064/` 包含收发、采样、锁、USB、Flash 驱动和分区常量。`code/core/` 保持平台无关。
 - `tools/update-build-id.ps1` 只扫描核心、当前端口、用户代码和列明的构建配置。生成的 `code/smartcar_build_id.h` 不参与自身哈希。
-- 参考板构建以 CMSIS 工程为准。仓库中的 IAR 和 µVision 工程没有经过本次构建验证。
+- 默认演示每 10 ms 更新一组模拟陀螺仪、四元数和姿态角。原 FFT/FIR 演示可在目标编译定义中设置 `E18_DEMO_IMU=0` 后全量构建。两种模式都保留计数器和 LOG 位置，应用触发默认关闭。
+- 也可运行 `./E18/tools/build.ps1 -UV4 "D:\Keil_v5\UV4\UV4.exe"`，按实际安装路径修改参数。独立的 µVision 目标输出 `mdk/Objects/rt1064.axf`，默认不启用统计、LOG 或参数 Flash。两种工程使用独立的 Build ID，不能混用索引。IAR 本轮未验证。
 
 详见 [RT1064 附录](../docs/porting/rt1064.txt) 和 [新平台接入步骤](../docs/porting/README.md)。

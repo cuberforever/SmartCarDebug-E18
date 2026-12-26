@@ -1,6 +1,13 @@
 const vscode = require("vscode");
-const { execFile, spawn } = require("node:child_process");
-const { access, readFile, readdir } = require("node:fs/promises");
+const { readFile } = require("node:fs/promises");
+const {createHostRuntime, supportsTriggers} = require("./host-runtime");
+const {GatewayAnnotations} = require("./gateway-annotations");
+const {AnnotationAI} = require("./annotation-ai");
+const {registerGatewayCommands} = require("./gateway-commands");
+const {BuildImport} = require("./build-import");
+const {statusBarState, transportLabel} = require("./device-labels");
+const {sourcePath} = require("./source-paths");
+const {registeredDevice, LOGICAL_ARCH} = require("./index-locations");
 const path = require("node:path");
 const { createHash, randomUUID } = require("node:crypto");
 
@@ -10,7 +17,8 @@ const CLIENT = randomUUID();
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const MAX_PERIOD_MS = 65535;
 const chooseFile = "全部源码文件";
-let starting;
+const runtime = createHostRuntime(vscode);
+const {request, ready, endpoint, gatewayPython} = runtime;
 
 function minimumPeriod(device) {
   return Number.isInteger(device?.min_period) && device.min_period >= 1 &&
@@ -21,109 +29,6 @@ function defaultPeriod(device) {
   const configured = vscode.workspace.getConfiguration("elfAddress").get("gatewayPeriodMs", 20);
   const valid = Number.isInteger(configured) && configured >= 1 && configured <= MAX_PERIOD_MS;
   return Math.max(minimumPeriod(device), valid ? configured : 20);
-}
-
-function sourcePath(file) {
-  const normalized = file.replace(/\\/g, "/").replace(/^\.\//, "");
-  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
-}
-
-function endpoint() {
-  const port = vscode.workspace.getConfiguration("elfAddress").get("gatewayPort", 8765);
-  return `http://127.0.0.1:${port}`;
-}
-
-function gatewayConfig() {
-  const configured = String(vscode.workspace.getConfiguration("elfAddress").get("gatewayConfig", "") || "").trim();
-  if (!configured) return "";
-  if (path.isAbsolute(configured)) return path.resolve(configured);
-  const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-  return folder ? path.resolve(folder, configured) : path.resolve(configured);
-}
-
-function comparablePath(value) {
-  if (!value) return "";
-  const resolved = path.resolve(String(value)).replace(/\\/g, "/");
-  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
-}
-
-async function request(path, { method = "GET", body, raw = false } = {}) {
-  const timeout = path.startsWith("indexes/elf") || path.startsWith("indexes/edge/") ? 30000
-    : path === "edges" && method === "POST" ? 15000 : 4500;
-  const response = await fetch(`${endpoint()}/api/v1/${path}`, {
-    method, body: body && !raw ? JSON.stringify(body) : body,
-    headers: body && !raw ? { "Content-Type": "application/json" } : {},
-    signal: AbortSignal.timeout(timeout),
-  });
-  const result = await response.json().catch(()=>null);
-  if (!response.ok) throw api.failure(response.status,result?.detail,result);
-  if (result===null) throw new Error("网关未返回 JSON");
-  return result;
-}
-
-async function checkHost() {
-  const health = await request("health").catch(() => undefined);
-  if (health && (health.service !== "smartcar-debug" || health.api_version !== 1 || health.mode !== "host" || health.mcu_handshake !== "v2-direct")) {
-    throw new Error("请使用支持 v2 直握手的新版 Host，或为它选择空闲端口。");
-  }
-  const configured = gatewayConfig();
-  if (health && configured && comparablePath(health.config_path) !== comparablePath(configured)) {
-    const actual = health.config_path ? `（当前配置：${health.config_path}）` : "（当前 Host 未报告配置文件）";
-    throw new Error(`端口 ${vscode.workspace.getConfiguration("elfAddress").get("gatewayPort", 8765)} 上已有另一个 Host ${actual}。请先停止它，或改用空闲端口/指向同一配置；插件不会结束其他进程。`);
-  }
-  return health;
-}
-
-async function gatewayPython(configured) {
-  const candidates = [];
-  if (configured && configured !== "python") candidates.push(configured);
-  if (process.platform === "win32" && process.env.LOCALAPPDATA) {
-    const folder = path.join(process.env.LOCALAPPDATA, "Programs", "Python");
-    const entries = await readdir(folder, {withFileTypes: true}).catch(() => []);
-    const installs = entries.filter((entry) => entry.isDirectory() && /^Python\d+$/.test(entry.name));
-    installs.sort((a, b) => b.name.localeCompare(a.name, undefined, {numeric: true}));
-    candidates.push(...installs.map((entry) => path.join(folder, entry.name, "python.exe")));
-  }
-  candidates.push("python", "python3");
-  for (const candidate of new Set(candidates)) {
-    const usable = await new Promise((resolve) => execFile(candidate, ["-c", "import smartcar_debug"],
-      {windowsHide: true, timeout: 3000}, (error) => resolve(!error)));
-    if (usable) return candidate;
-  }
-  throw new Error("找不到已安装 smartcar-debug 的 Python。请检查 elfAddress.agentPythonPath。");
-}
-
-async function launchHost() {
-  const config = vscode.workspace.getConfiguration("elfAddress");
-  const python = await gatewayPython(config.get("agentPythonPath", "python"));
-  const port = config.get("gatewayPort", 8765);
-  const configPath = gatewayConfig();
-  if (configPath) {
-    try {
-      await access(configPath);
-    } catch {
-      throw new Error(`Host 配置文件不存在或不可读：${configPath}`);
-    }
-  }
-  const args = ["-m", "smartcar_debug", "--mode", "host", "--no-browser", "--port", String(port)];
-  if (configPath) args.push("--config", configPath);
-  const child = spawn(python, args,
-    { detached: true, windowsHide: true, stdio: "ignore" });
-  let launchError;
-  child.once("error", (error) => { launchError = error; });
-  child.unref();
-  for (let i = 0; i < 20; i++) {
-    if (launchError) throw launchError;
-    await delay(200);
-    if (await checkHost()) return;
-  }
-  throw new Error("Host 未启动。请检查所选 Python 是否已安装 smartcar-debug，以及端口是否可用。");
-}
-
-async function ready() {
-  if (await checkHost()) return;
-  starting ??= launchHost().finally(() => { starting = undefined; });
-  await starting;
 }
 
 class GatewayWatch {
@@ -144,53 +49,20 @@ class GatewayWatch {
     this.lastRenew = 0;
 
     this.logs = require("./gateway-log").installLogs(context, ready, request, CLIENT, {
-      toggleLog: (id, on) => this.view.logToggle(id, on),
+      toggleLog: (id, on, view) => this.view.logToggle(id, on, view),
     });
     this.mcp = require("./mcp-controls").install(context,this,endpoint,gatewayPython);
+    this.annotationAI = new AnnotationAI(this, runtime, vscode);
     this.view = new Dashboard(context, this, request, onLenses);
+    this.buildImport = new BuildImport(vscode, context, this, runtime);
     this.changed.event(() => this.view.update());
     this.statusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 99);
-    this.statusBar.name = "SmartCar 网关串口";
+    this.statusBar.name = "SmartCar 设备连接";
     this.statusBar.command = "rt1064Agent.gateway.portMenu";
     this.updateStatus();
+    context.subscriptions.push(this.changed, this.view, this.statusBar);
+    registerGatewayCommands(vscode, context, this, runtime);
     this.statusBar.show();
-    const command = (name, fn) => vscode.commands.registerCommand(`rt1064Agent.gateway.${name}`, (...args) =>
-      Promise.resolve().then(() => fn(...args)).catch((error) => vscode.window.showErrorMessage(error.message)));
-    context.subscriptions.push(this.changed, this.view, this.statusBar,
-      ...Object.keys(this.mcp.actions).map(name=>command(name,this.mcp.actions[name])),
-      command("device", () => this.deviceAction()),
-      command("quickWatch", (variable) => this.fromEditor("quick", variable)),
-      command("quickLog", (file, line) => this.view.quickLog(file, line)),
-      command("open", async () => {
-        await ready();
-        await vscode.env.openExternal(vscode.Uri.parse(endpoint()));
-      }),
-      command("connect", () => this.connect()),
-      command("portMenu", () => this.portMenu()),
-      command("disconnect", async () => {
-        await ready();
-        await this.refresh();
-        if (this.selected()?.online) await this.change("disconnect");
-      }),
-      command("select", () => this.select()),
-      command("joinEdge", () => this.joinEdge()),
-      command("import", () => this.importArtifact()),
-      command("bindIndex", () => this.bindIndex()),
-      command("add", () => this.chooseWatch()),
-      command("schemes", () => this.view.manage()),
-      command("annotateAtCursor", () => this.fromEditor("annotate")),
-      // CodeLens/sidebar pass a target; the command palette entry has no
-      // arguments, so resolve the variable at the cursor in that case.
-      command("annotate", (target) => target === undefined ? this.fromEditor("annotate") : this.openAnnotation(target)),
-      command("refreshAnnotations", () => this.refreshAnnotationsCommand()),
-      command("addAtCursor", () => this.fromEditor("watch")),
-      command("plotAtCursor", () => this.fromEditor("plot")),
-      command("plot", (row) => this.togglePlot(row)),
-      command("vofa", () => this.configureVofa()),
-      command("remove", (row) => row.plotOnly ? this.change("plot", {key: row.key, period: null}) :
-        this.changeWatch(row.key, null, row.temporary, row.scheme)),
-      command("period", (row) => this.changePeriod(row)),
-      command("write", (row) => this.write(row)));
     const timer = setInterval(() => {
       if (this.view.visible || (this.temporaryWatch.has(this.temporaryKey(this.selected())) &&
           Date.now() - this.lastRenew > 5000)) void this.refresh();
@@ -208,6 +80,26 @@ class GatewayWatch {
     return selected ? `${selected.device_id}/${selected.session_id}` : "";
   }
 
+  adoptSnapshot(snapshot) {
+    // Mutations can return a workspace before the next /latest or index GET.
+    // Never pair the old values or symbols with the new device, even briefly.
+    const previous = this.selected();
+    const selected = snapshot && this.selected(snapshot);
+    if (!selected?.online || this.snapshot?.instance_id !== snapshot.instance_id ||
+        this.temporaryKey(previous) !== this.temporaryKey(selected) ||
+        previous?.active_index !== selected.active_index) {
+      this.latest = {};
+      this.lastRenew = 0;
+    }
+    if (this.index?.digest !== selected?.active_index) {
+      this.index = undefined;
+      this.byKey = undefined;
+      this.cached = undefined;
+    }
+    this.snapshot = snapshot;
+    this.buildImport?.observe();
+  }
+
   schemeOptions(snapshot = this.snapshot) {
     const d=this.selected(snapshot);
     const view=snapshot?.device_schemes?.[d?.device_id];
@@ -215,40 +107,71 @@ class GatewayWatch {
     return d && d.source!=="remote" ? {names:Object.keys(snapshot.schemes||{}),active:snapshot.active_scheme??null} : {names:[]};
   }
 
+
   updateStatus() {
-    const device = this.selected();
-    const label = device?.name?.match(/\bCOM\d+\b/i)?.[0] || device?.name;
-    this.statusBar.text = this.connecting ? "$(sync~spin) 正在连接" : device?.online ? `$(plug) ${label} · v${device.protocol}` : label ? `$(plug) ${label} · 离线` : "$(plug) 网关串口";
-    const host = this.health;
-    const hostDetail = host ?
-      `Host ${String(host.instance_id || "").slice(0, 8)} · v${host.version || "?"} · ${host.tls ? "HTTPS" : "HTTP"} · ${host.remote_ca ? "远端 CA 已加载" : "未加载远端 CA"}${host.config_path ? `\n配置：${host.config_path}` : ""}` :
-      "Host 状态未知";
-    this.statusBar.tooltip = `${device?.online ? `${device.name}\n${device.active_index ? "索引已绑定" : "等待导入固件索引"}\n点击管理设备` : "点击通过网关选择本地串口或远程设备"}\n${hostDetail}`;
+    const state = statusBarState({device: this.selected(), health: this.health,
+      connecting: this.connecting, error: this.connectionError});
+    Object.assign(this.statusBar, state);
+    const hasIndex = !!this.index && this.index.digest===this.selected()?.active_index;
+    if (this.hasDeviceIndex !== hasIndex) {
+      this.hasDeviceIndex = hasIndex;
+      void vscode.commands?.executeCommand?.("setContext","smartcar.hasDeviceIndex",hasIndex);
+    }
+    const ai = !!this.health?.capabilities?.includes("annotation_ai");
+    if (this.hasAnnotationAI !== ai) {
+      this.hasAnnotationAI = ai;
+      void vscode.commands?.executeCommand?.("setContext","smartcar.annotationAI",ai);
+    }
+    const drive = supportsTriggers(this.health);
+    const registered = registeredDevice(this.selected(),this.index);
+    if (this.registered !== registered) {
+      this.registered = registered;
+      void vscode.commands?.executeCommand?.("setContext","smartcar.registeredDevice",registered);
+    }
+    if (this.driveAvailable !== drive) {
+      this.driveAvailable = drive;
+      void vscode.commands?.executeCommand?.("setContext", "smartcar.triggers", drive);
+    }
   }
 
   refresh(statusOnly = false) {
-    this.refreshing ??= this.refreshState(statusOnly).finally(() => { this.refreshing = undefined; });
+    // A visible view must not inherit the background refresh's omission of
+    // /latest. Coalesce concurrent full refreshes, queue at most one upgrade.
+    if (this.refreshing) {
+      if (statusOnly || !this.statusOnly) return this.refreshing;
+      return this.refreshing.then(() => this.refresh(false));
+    }
+    this.statusOnly = statusOnly;
+    this.refreshing = this.refreshState(statusOnly).finally(() => { this.refreshing = undefined; });
     return this.refreshing;
   }
 
   async refreshState(statusOnly) {
+    const epoch = this.workspaceEpoch;
     try {
       const [snapshot, latest, health] = await Promise.all([
-        request("workspace"), statusOnly ? undefined : request("latest").catch(()=>({})), request("health").catch(() => undefined),
+        request("workspace"), statusOnly ? undefined : request("latest").catch(()=>({})), runtime.checkHost(),
       ]);
-      this.health = health;
+      if (!health) throw new Error("本机网关未启动，请连接设备或打开网页工作台。");
       const selected = this.selected(snapshot);
-      if (selected?.active_index && selected.active_index !== this.index?.digest) {
-        this.index = await request(`indexes/${selected.active_index}`).catch(()=>undefined);
-        if (this.index && this.onIndex) void this.onIndex(this.index).catch((error) => vscode.window.showErrorMessage(error.message));
+      let index = this.index;
+      if (selected?.active_index && selected.active_index !== index?.digest) {
+        index = await request(`indexes/${encodeURIComponent(selected.active_index)}`).catch(() => undefined);
+        if (index?.digest !== selected.active_index) index = undefined;
       } else if (!selected?.active_index) {
-        this.index = undefined;
+        index = undefined;
       }
-      if (this.temporaryKey(this.selected()) !== this.temporaryKey(selected) || !selected?.online) this.latest = {};
+      if (epoch !== this.workspaceEpoch) return;
+      this.health = health;
+      this.connectionError = selected?.active_index && !index ? "设备已绑定索引，但读取失败，请检查网关。" : "";
+      if (index && this.index !== index && this.onIndex) {
+        void this.onIndex(index).catch(error => vscode.window.showErrorMessage(error.message));
+      }
+      this.index = index;
       if(this.snapshot && this.snapshot.selected!==snapshot.selected)void this.releaseTemporary(this.snapshot);
       const live = new Set(snapshot.devices.filter(d => d.online).map(d => this.temporaryKey(d)));
       for (const k of this.temporaryWatch.keys()) if (!live.has(k)) this.temporaryWatch.delete(k);
-      this.snapshot = snapshot;
+      this.adoptSnapshot(snapshot);
       for(const d of snapshot.devices){
         const manual=snapshot.device_schemes?.[d.device_id]?.manual_watch;
         if(!d.online||!manual)continue;
@@ -264,9 +187,10 @@ class GatewayWatch {
         this.lastRenew = Date.now();
         await this.change("watch_renew", {}, this.snapshot, false).catch(() => {});
       }
-    } catch {
-      this.snapshot = undefined;
-      this.latest = {};
+    } catch (error) {
+      if (epoch !== this.workspaceEpoch) return;
+      this.connectionError = error.cause?.code === "ECONNREFUSED" ? "" : error.message;
+      this.adoptSnapshot(undefined);
       this.health = undefined;
     } finally {
       this.updateStatus();
@@ -277,7 +201,7 @@ class GatewayWatch {
 
   rows() {
     const selected = this.selected();
-    if (!selected) return [];
+    if (!selected?.active_index || selected.active_index !== this.index?.digest) return [];
     const temporary = this.temporaryWatch.get(this.temporaryKey(selected)) || {};
     const plans=this.schemeOptions();
     const grouped={};
@@ -286,7 +210,7 @@ class GatewayWatch {
       for(const [key,ms] of Object.entries(g.variables||{}))
         grouped[key]=Math.min(ms,grouped[key]??Infinity);
     }
-    const persistent = grouped;
+    const persistent = plans.active && Array.isArray(plans.groups) ? grouped : this.snapshot.watch?.[selected.device_id] || {};
     const plots = this.snapshot.plots?.[selected.device_id] || {};
     if (this.cached !== this.index) {
       this.cached = this.index;
@@ -306,191 +230,24 @@ class GatewayWatch {
     this.changed.fire();
   }
 
-  // -- variable annotations (v1.0; optional gateway capability) ------------
-  //
-  // The cache is keyed by (build_id, index_digest) and is a read-only mirror
-  // of the gateway SQLite annotations.  Reads are synchronous (no HTTP per
-  // row); writes validate the target against the current firmware/index,
-  // never set force automatically, and preserve HTTP conflicts as
-  // {status, code, detail, existing}.
-
-  annotationContext() {
-    const selected = this.selected();
-    const index = this.index;
-    if (!selected || !index || typeof index.digest !== "string" || !index.digest) return null;
-    if (selected.active_index !== index.digest) return null;
-    const buildId = typeof index.build_id === "string" && index.build_id
-      ? index.build_id : (typeof selected.build_id === "string" ? selected.build_id : "");
-    if (!buildId) return null;
-    return {build_id: buildId, index_digest: index.digest};
-  }
-
-  annotationTarget(varKey) {
-    if (!this.annotationAvailable || typeof varKey !== "string" || !varKey) return null;
-    const context = this.annotationContext();
-    if (!context) return null;
-    if (!Array.isArray(this.index?.variables) || !this.index.variables.some((item) => item.key === varKey)) return null;
-    return {...context, var_key: varKey};
-  }
-
-  annotationSummary(varKey) {
-    if (!this.annotationAvailable || typeof varKey !== "string" || !varKey) return null;
-    const context = this.annotationContext();
-    const cache = this._annotationCacheFor(context);
-    if (!cache) return null;
-    return cache.map.get(varKey) || null;
-  }
+  // Kept on the watch facade for editor integrations and the Webview.
+  get annotations() { return this._annotations ??= new GatewayAnnotations(this, request); }
+  annotationContext() { return this.annotations.annotationContext(); }
+  annotationTarget(key) { return this.annotations.annotationTarget(key); }
+  annotationSummary(key) { return this.annotations.annotationSummary(key); }
+  _rememberAnnotation(context, record) { return this.annotations._rememberAnnotation(context, record); }
+  syncAnnotationState() { return this.annotations.syncAnnotationState(); }
+  refreshAnnotations() { return this.annotations.refreshAnnotations(); }
+  openAnnotation(target) { return this.annotations.openAnnotation(target); }
+  getAnnotation(target) { return this.annotations.getAnnotation(target); }
+  saveAnnotation(target, body) { return this.annotations.saveAnnotation(target, body); }
+  deleteAnnotation(target, revision) { return this.annotations.deleteAnnotation(target, revision); }
+  getAnnotationRevisions(target) { return this.annotations.getAnnotationRevisions(target); }
+  restoreAnnotation(target, body) { return this.annotations.restoreAnnotation(target, body); }
 
   currentValue(varKey) {
     if (typeof varKey !== "string" || !varKey || !this.annotationContext()) return undefined;
     return Object.hasOwn(this.latest || {}, varKey) ? this.latest[varKey] : undefined;
-  }
-
-  _annotationCacheFor(context) {
-    const cache = this.annotationCache;
-    if (!context || !cache) return null;
-    return cache.build_id === context.build_id && cache.index_digest === context.index_digest ? cache : null;
-  }
-
-  _rememberAnnotation(context, record) {
-    const current = this.annotationContext();
-    if (!current || current.build_id !== context.build_id || current.index_digest !== context.index_digest) return false;
-    let cache = this._annotationCacheFor(context);
-    if (!cache) {
-      cache = {build_id: context.build_id, index_digest: context.index_digest, map: new Map(),
-        loaded: false, attempted: false, loading: null, error: null};
-      this.annotationCache = cache;
-    }
-    const previous = cache.map.get(record.var_key);
-    cache.map.set(record.var_key, record);
-    this.annotationBuildId = context.build_id;
-    this.annotationIndexDigest = context.index_digest;
-    this.annotationError = null;
-    return JSON.stringify(previous) !== JSON.stringify(record);
-  }
-
-  _forgetAnnotation(context, varKey) {
-    const cache = this._annotationCacheFor(context);
-    return cache ? cache.map.delete(varKey) : false;
-  }
-
-  _notifyAnnotationsChanged() {
-    this.changed.fire();
-    if (typeof this.onLenses === "function") this.onLenses();
-  }
-
-  // Called from refreshState (and safe to call repeatedly): refreshes the
-  // capability flag, invalidates the cache when the firmware/index changes,
-  // and starts one background load per context.  Errors are kept in
-  // annotationError and never turn existing annotations into "unannotated".
-  syncAnnotationState() {
-    const capabilities = this.health?.capabilities;
-    this.annotationAvailable = Array.isArray(capabilities) && capabilities.includes("annotations");
-    const context = this.annotationContext();
-    this.annotationBuildId = context ? context.build_id : "";
-    this.annotationIndexDigest = context ? context.index_digest : "";
-    if (!this.annotationAvailable || !context) {
-      this.annotationCache = null;
-      this.annotationError = null;
-      return;
-    }
-    let cache = this._annotationCacheFor(context);
-    if (!cache) {
-      cache = {build_id: context.build_id, index_digest: context.index_digest, map: new Map(),
-        loaded: false, attempted: false, loading: null, error: null};
-      this.annotationCache = cache;
-      this.annotationError = null;
-    }
-    if (!cache.loaded && !cache.loading && !cache.attempted) {
-      void this._fetchAnnotations(context).catch(() => {});
-    }
-  }
-
-  async _fetchAllAnnotations(context) {
-    const map = new Map();
-    let offset = 0;
-    for (let page = 0; page < 200; page += 1) {
-      let data;
-      try {
-        data = await api.annotationList(request, context.build_id, {limit: 500, offset});
-      } catch (error) {
-        throw api.annotationTransportError(error);
-      }
-      if (!data || typeof data !== "object" || !Array.isArray(data.items)) {
-        throw api.annotationFailure(0, "annotation_bad_response", "变量标注接口返回格式异常");
-      }
-      for (const item of data.items) {
-        const annotation = item && item.annotation;
-        if (!annotation || typeof annotation !== "object" || typeof annotation.var_key !== "string" || !annotation.var_key) {
-          throw api.annotationFailure(0, "annotation_bad_response", "变量标注接口返回了无效的标注记录");
-        }
-        if (annotation.build_id && annotation.build_id !== context.build_id) {
-          throw api.annotationFailure(0, "annotation_bad_response", "变量标注接口返回了其他固件的标注");
-        }
-        map.set(annotation.var_key, annotation);
-      }
-      const more = data.has_more === true || (data.has_more !== false && Number.isInteger(data.total) &&
-        offset + data.items.length < data.total);
-      if (!more) return map;
-      if (!data.items.length) {
-        throw api.annotationFailure(0, "annotation_bad_response", "变量标注分页返回空页但仍声明 has_more");
-      }
-      offset += data.items.length;
-    }
-    throw api.annotationFailure(0, "annotation_bad_response", "变量标注分页结果过长，未能完整加载");
-  }
-
-  _fetchAnnotations(context) {
-    let cache = this._annotationCacheFor(context);
-    if (!cache) {
-      cache = {build_id: context.build_id, index_digest: context.index_digest, map: new Map(),
-        loaded: false, attempted: false, loading: null, error: null};
-      this.annotationCache = cache;
-    }
-    if (cache.loading) return cache.loading;
-    cache.attempted = true;
-    const task = (async () => {
-      try {
-        const map = await this._fetchAllAnnotations(context);
-        if (this._annotationCacheFor(context) !== cache) {
-          return {available: true, build_id: context.build_id, index_digest: context.index_digest,
-            total: map.size, stale: true};
-        }
-        cache.map = map;
-        cache.loaded = true;
-        cache.error = null;
-        this.annotationError = null;
-        this.annotationBuildId = context.build_id;
-        this.annotationIndexDigest = context.index_digest;
-        this._notifyAnnotationsChanged();
-        return {available: true, build_id: context.build_id, index_digest: context.index_digest, total: map.size};
-      } catch (error) {
-        const normalized = api.annotationTransportError(error);
-        cache.error = normalized;
-        if (this._annotationCacheFor(context) === cache) this.annotationError = normalized;
-        throw normalized;
-      } finally {
-        cache.loading = null;
-      }
-    })();
-    cache.loading = task;
-    return task;
-  }
-
-  async refreshAnnotations() {
-    if (!this.annotationAvailable) return {available: false, build_id: "", index_digest: "", total: 0};
-    let context = this.annotationContext();
-    if (!context) {
-      await this.refresh(true).catch(() => {});
-      context = this.annotationContext();
-    }
-    if (!this.annotationAvailable) return {available: false, build_id: "", index_digest: "", total: 0};
-    if (!context) {
-      throw api.annotationFailure(409, "annotation_context_unavailable", "当前设备未绑定固件索引，无法刷新变量标注");
-    }
-    this.annotationBuildId = context.build_id;
-    this.annotationIndexDigest = context.index_digest;
-    return this._fetchAnnotations(context);
   }
 
   async refreshAnnotationsCommand() {
@@ -504,182 +261,6 @@ class GatewayWatch {
     return result;
   }
 
-  _validateAnnotationTarget(target) {
-    const parsed = api.annotationTarget(target);
-    if (!this.annotationAvailable) {
-      throw api.annotationFailure(404, "annotations_unavailable", "当前网关未启用变量标注能力，请升级网关后重试。");
-    }
-    const context = this.annotationContext();
-    if (!context || parsed.build_id !== context.build_id || parsed.index_digest !== context.index_digest) {
-      throw api.annotationFailure(409, "target_mismatch", "目标固件或索引已切换，请重新打开变量标注。");
-    }
-    if (!Array.isArray(this.index?.variables) || !this.index.variables.some((item) => item.key === parsed.var_key)) {
-      throw api.annotationFailure(409, "target_mismatch", "目标变量已不在当前固件索引中，请重新加载。");
-    }
-    return {target: parsed, context};
-  }
-
-  async _validateAnnotationTargetForWrite(target) {
-    const {target: parsed, context} = this._validateAnnotationTarget(target);
-    let snapshot;
-    try {
-      snapshot = await request("workspace");
-    } catch (error) {
-      throw api.annotationTransportError(error);
-    }
-    const device = this.selected(snapshot);
-    if (!snapshot || snapshot.selected !== this.snapshot?.selected || !device ||
-        device.active_index !== parsed.index_digest ||
-        (device.build_id && device.build_id !== parsed.build_id)) {
-      throw api.annotationFailure(409, "target_mismatch", "目标固件或索引已切换，请重新打开变量标注。");
-    }
-    const current = this.annotationContext();
-    if (!current || current.build_id !== parsed.build_id || current.index_digest !== parsed.index_digest) {
-      throw api.annotationFailure(409, "target_mismatch", "目标固件或索引已切换，请重新打开变量标注。");
-    }
-    return {target: parsed, context};
-  }
-
-  _annotationPayload(body, {requireExpected = false} = {}) {
-    if (!body || typeof body !== "object" || Array.isArray(body)) {
-      throw api.annotationFailure(422, "invalid_argument", "标注请求体必须是对象");
-    }
-    const payload = {...body};
-    // index_digest is client-side context validation only; build_id/var_key
-    // come from the path.  None of them belong in the frozen HTTP body.
-    delete payload.index_digest;
-    delete payload.build_id;
-    delete payload.var_key;
-    if (requireExpected && !Object.hasOwn(payload, "expected_revision")) {
-      throw api.annotationFailure(422, "invalid_argument", "保存标注需要 expected_revision（新建用 0）");
-    }
-    return payload;
-  }
-
-  async openAnnotation(target) {
-    const parsed = api.annotationTarget(target);
-    if (!this.annotationAvailable) {
-      throw api.annotationFailure(404, "annotations_unavailable", "当前网关未启用变量标注能力，请升级网关后重试。");
-    }
-    const context = this.annotationContext();
-    if (!context || parsed.build_id !== context.build_id || parsed.index_digest !== context.index_digest) {
-      throw api.annotationFailure(409, "target_mismatch", "目标固件或索引已切换，请重新打开变量标注。");
-    }
-    if (!Array.isArray(this.index?.variables) || !this.index.variables.some((item) => item.key === parsed.var_key)) {
-      throw api.annotationFailure(409, "target_mismatch", "目标变量已不在当前固件索引中，请重新加载。");
-    }
-    if (typeof this.view?.openAnnotation !== "function") {
-      throw api.annotationFailure(0, "annotation_editor_unavailable", "变量标注编辑页尚未就绪，请更新前端面板后重试。");
-    }
-    await this.view.openAnnotation({...parsed});
-    return parsed;
-  }
-
-  async getAnnotation(target) {
-    const {target: parsed, context} = this._validateAnnotationTarget(target);
-    let record;
-    try {
-      record = await api.annotationGet(request, parsed);
-    } catch (error) {
-      const normalized = api.annotationTransportError(error);
-      // Only the annotation router's explicit "not annotated" 404 means
-      // null.  Route-missing 404s, 403/503/500 and network errors are thrown.
-      if (normalized.status === 404 && normalized.detail === "标注不存在") {
-        this._forgetAnnotation(context, parsed.var_key);
-        return null;
-      }
-      throw normalized;
-    }
-    if (!record || typeof record !== "object" || Array.isArray(record) ||
-        record.var_key !== parsed.var_key || (record.build_id && record.build_id !== parsed.build_id) ||
-        !Number.isInteger(record.revision)) {
-      throw api.annotationFailure(0, "annotation_bad_response", "变量标注接口返回的标注记录无效");
-    }
-    // Read paths update the cache silently: periodic refreshes must never
-    // reset an editor's local draft.
-    this._rememberAnnotation(context, record);
-    return record;
-  }
-
-  async saveAnnotation(target, body) {
-    const payload = this._annotationPayload(body, {requireExpected: true});
-    const {target: parsed, context} = await this._validateAnnotationTargetForWrite(target);
-    let record;
-    try {
-      record = await api.annotationSave(request, parsed, payload);
-    } catch (error) {
-      throw api.annotationTransportError(error);
-    }
-    if (!record || typeof record !== "object" || Array.isArray(record) ||
-        record.var_key !== parsed.var_key || (record.build_id && record.build_id !== parsed.build_id) ||
-        !Number.isInteger(record.revision)) {
-      throw api.annotationFailure(0, "annotation_bad_response", "变量标注接口返回的标注记录无效");
-    }
-    this._rememberAnnotation(context, record);
-    this._notifyAnnotationsChanged();
-    return record;
-  }
-
-  async deleteAnnotation(target, expectedRevision) {
-    if (expectedRevision === undefined) {
-      throw api.annotationFailure(422, "invalid_argument", "删除标注需要 expectedRevision（当前修订号；无记录可用 0）");
-    }
-    if (expectedRevision !== null && (!Number.isInteger(expectedRevision) || expectedRevision < 0)) {
-      throw api.annotationFailure(422, "invalid_argument", "expectedRevision 必须是非负整数或 null");
-    }
-    const {target: parsed, context} = await this._validateAnnotationTargetForWrite(target);
-    let result;
-    try {
-      result = await api.annotationDelete(request, parsed, expectedRevision);
-    } catch (error) {
-      throw api.annotationTransportError(error);
-    }
-    if (!result || typeof result !== "object" || Array.isArray(result) || typeof result.deleted !== "boolean") {
-      throw api.annotationFailure(0, "annotation_bad_response", "删除标注接口返回格式异常");
-    }
-    this._forgetAnnotation(context, parsed.var_key);
-    this._notifyAnnotationsChanged();
-    return result;
-  }
-
-  async getAnnotationRevisions(target) {
-    const {target: parsed} = this._validateAnnotationTarget(target);
-    let data;
-    try {
-      data = await api.annotationRevisions(request, parsed);
-    } catch (error) {
-      throw api.annotationTransportError(error);
-    }
-    if (!data || typeof data !== "object" || !Array.isArray(data.items)) {
-      throw api.annotationFailure(0, "annotation_bad_response", "变量标注修订接口返回格式异常");
-    }
-    // Return the revision list itself; entries are the server's
-    // {revision, action, snapshot, actor, recorded_at} objects (newest first).
-    return data.items;
-  }
-
-  async restoreAnnotation(target, body) {
-    const payload = this._annotationPayload(body);
-    if (!Object.hasOwn(payload, "revision")) {
-      throw api.annotationFailure(422, "invalid_argument", "恢复标注需要 revision");
-    }
-    const {target: parsed, context} = await this._validateAnnotationTargetForWrite(target);
-    let record;
-    try {
-      record = await api.annotationRestore(request, parsed, payload);
-    } catch (error) {
-      throw api.annotationTransportError(error);
-    }
-    if (!record || typeof record !== "object" || Array.isArray(record) ||
-        record.var_key !== parsed.var_key || (record.build_id && record.build_id !== parsed.build_id) ||
-        !Number.isInteger(record.revision)) {
-      throw api.annotationFailure(0, "annotation_bad_response", "变量标注接口返回的标注记录无效");
-    }
-    this._rememberAnnotation(context, record);
-    this._notifyAnnotationsChanged();
-    return record;
-  }
-
   async change(action, fields = {}, captured = this.snapshot, refresh = true) {
     if (!captured) throw new Error("Host 工作区尚未连接。");
     let result;
@@ -689,22 +270,35 @@ class GatewayWatch {
       result=await request("workspace",{method:"POST",body});
     } catch(error) {
       if(error.conflict || error.status===404){
+        const epoch=this.workspaceEpoch=(this.workspaceEpoch || 0) + 1;
         if(this.selected(captured)?.source==="remote")await delay(400);
-        this.snapshot=await request("workspace").catch(()=>undefined);
-        this.changed.fire();
+        const fresh=await request("workspace").catch(()=>undefined);
+        if (epoch===this.workspaceEpoch) {
+          this.adoptSnapshot(fresh);
+          this.changed.fire();
+        }
       }
       throw error;
     }
     if (result.type === "snapshot"){
+      this.workspaceEpoch = (this.workspaceEpoch || 0) + 1;
       if(captured.selected!==result.selected)void this.releaseTemporary(captured);
-      this.snapshot = result;
+      this.adoptSnapshot(result);
     }
-    if (result.type === "temporary_watch" && this.temporaryKey(this.selected(captured))===this.temporaryKey(this.selected())) {
+    const selected=this.selected();
+    if (result.type === "temporary_watch" && selected?.online &&
+        this.temporaryKey(this.selected(captured))===this.temporaryKey(selected) &&
+        this.selected(captured)?.active_index===selected.active_index &&
+        (!result.device_id || result.device_id===selected.device_id) &&
+        (!result.session_id || result.session_id===selected.session_id)) {
       const key = this.temporaryKey(this.selected(captured));
       if (Object.keys(result.entries).length) this.temporaryWatch.set(key, result.entries);
       else this.temporaryWatch.delete(key);
     }
-    if (refresh) await this.refresh();
+    if (refresh) {
+      if (this.refreshing) await this.refreshing;
+      await this.refresh();
+    }
     return result;
   }
 
@@ -784,7 +378,8 @@ class GatewayWatch {
 
   async openPort(port) {
     const result = await request("connect", { method: "POST", body: port });
-    this.snapshot = result;
+    this.workspaceEpoch = (this.workspaceEpoch || 0) + 1;
+    this.adoptSnapshot(result);
     if (result.connected_device) await this.change("select", { device_id: result.connected_device }, result);
     else await this.refresh();
   }
@@ -813,9 +408,12 @@ class GatewayWatch {
       await ready();
       const now = await request("workspace");
       const unit = now.devices.find(item => item.device_id === device.device_id);
-      if(unit && !unit.online && (unit.source==="remote" || this.health?.capabilities?.includes("reconnect"))){
+      if(unit && !unit.online && (unit.source==="remote" || unit.transport==="local_socket" || this.health?.capabilities?.includes("reconnect"))){
         if(now.selected!==unit.device_id)await this.change("select",{device_id:unit.device_id},now);
         return this.reconnect(unit);
+      }
+      if (!unit && device.transport === "local_socket") {
+        throw new Error("未找到本机程序，请检查网关的 Socket 配置和程序运行状态。");
       }
       if (unit?.online || device.source === "remote") {
         if (!unit) return this.joinEdge();
@@ -844,12 +442,13 @@ class GatewayWatch {
     const device = this.selected();
     const actions = [
       {label: "扫描并连接本地串口", run: () => this.connect()},
-      {label: "切换网关设备", run: () => this.select()},
+      ...(this.snapshot?.devices.length ? [{label: "切换网关设备", run: () => this.select()}] : []),
       {label: "加入远程车端", run: () => this.joinEdge()},
     ];
-    if (device?.online) actions.push({label: `断开 ${device.name}`, run: () => this.change("disconnect")});
+    const captured = this.snapshot;
+    if (device?.online) actions.push({label: `断开 ${device.name}`, run: () => this.change("disconnect", {}, captured)});
     else if (device) actions.push({label: `重连 ${device.name}`, run: () => this.deviceAction(device)});
-    const action = await vscode.window.showQuickPick(actions, {placeHolder: "SmartCar 网关串口"});
+    const action = await vscode.window.showQuickPick(actions, {placeHolder: "管理本机设备和远程车端"});
     await action?.run();
   }
 
@@ -861,29 +460,54 @@ class GatewayWatch {
     }))], {placeHolder: "选择已保存的远程车端或添加新车端"});
     if (!choice) return;
     const raw=choice.edge?.endpoint || await vscode.window.showInputBox({
-      prompt:"香橙派地址 · 输入 IP 或完整 URL",ignoreFocusOut:true});
+      prompt:"车端网关地址 · 输入主机名、IP 或完整 URL",ignoreFocusOut:true});
     if(!raw?.trim())return;
     const url=new URL(raw.includes("://")?raw.trim():"https://"+raw.trim());
     if(!["https:","http:"].includes(url.protocol)||url.username||url.password||url.search||url.hash||url.pathname!=="/")
-      throw new Error("请输入不含凭据或路径的香橙派地址");
+      throw new Error("请输入不含凭据或路径的车端地址");
     if(!url.port&&!raw.includes("://"))url.port="8765";
     const alias=await vscode.window.showInputBox({prompt:"别名（可选）· 留空显示 "+url.host,
       value:choice.edge?.alias===url.host?"":choice.edge?.alias||"",ignoreFocusOut:true});
     if(alias===undefined)return;
-    this.snapshot=await request("edges",{method:"POST",body:{endpoint:url.origin,alias:alias.trim()||url.host}});
-    const deviceId=this.snapshot.connected_device;
-    if (deviceId) await this.change("select", {device_id: deviceId});
+    const result=await request("edges",{method:"POST",body:{endpoint:url.origin,alias:alias.trim()||url.host}});
+    this.workspaceEpoch = (this.workspaceEpoch || 0) + 1;
+    this.adoptSnapshot(result);
+    const deviceId=result.connected_device || result.connected_devices?.[0];
+    if (deviceId && deviceId !== result.selected) await this.change("select", {device_id: deviceId});
     else await this.refresh();
+    if (Array.isArray(result.connected_devices) && result.connected_devices.length > 1) {
+      vscode.window.setStatusBarMessage("该车端有 " + result.connected_devices.length +
+        " 台设备。可用“切换设备”选择 MCU 或 Linux 程序。", 7000);
+    }
   }
 
   async select() {
     await ready();
     await this.refresh();
-    const choice = await vscode.window.showQuickPick((this.snapshot?.devices || []).map((device) => ({
-      label: device.name, detail: device.online ? "在线 · 切换" : "离线 · 点击重连", device,
+    if (!this.snapshot?.devices.length) return this.portMenu();
+    const captured = this.snapshot;
+    const choice = await vscode.window.showQuickPick(captured.devices.map((device) => ({
+      label: device.name || device.device_id, description: transportLabel(device),
+      detail: !device.online ? "离线 · 点击重连" : device.device_id === captured.selected ? "当前设备" : "在线 · 切换", device,
     })), { placeHolder: "选择网页与插件共享的当前设备" });
-    if (choice?.device?.online) await this.change("select", { device_id: choice.device.device_id });
+    if (choice?.device?.online) await this.change("select", { device_id: choice.device.device_id }, captured);
     else if (choice?.device) await this.deviceAction(choice.device);
+  }
+
+  async inspectArtifact(file) {
+    const index = await vscode.window.withProgress({location:vscode.ProgressLocation.Notification,
+      title:"离线解析 " + path.basename(file)}, () => runtime.inspectArtifact(file));
+    await this.onIndex(index,file);
+    return index;
+  }
+
+  async parseArtifact(file, bytes, quiet = false) {
+    const parse = async () => request("indexes/elf", {
+      method: "POST", body: bytes ?? await readFile(file), raw: true,
+    });
+    if (quiet) return parse();
+    return vscode.window.withProgress({location: vscode.ProgressLocation.Notification,
+      title: `网关解析 ${path.basename(file)}`}, parse);
   }
 
   async importArtifact(file) {
@@ -895,30 +519,37 @@ class GatewayWatch {
       file = chosen?.[0]?.fsPath;
     }
     if (!file) return;
-    const index = await vscode.window.withProgress({location: vscode.ProgressLocation.Notification,
-      title: `网关解析 ${path.basename(file)}`}, async () => request("indexes/elf", {
-      method: "POST", body: await readFile(file), raw: true,
-    }));
+    const index = await this.parseArtifact(file);
     if (this.onIndex) await this.onIndex(index, file);
     let selected = this.selected(captured);
-    if (selected?.source === "remote" && selected.session_id && selected.active_index !== index.digest) {
+    if (!selected?.online || selected.build_id !== index.build_id)
+      await this.buildImport?.remember(file, index);
+    if (registeredDevice(selected,this.index)) {
+      vscode.window.showInformationMessage("索引已导入供源码查询。Linux 车控程序自行注册变量，无需同步或绑定 ELF。");
+      return index;
+    }
+    if (selected?.online && selected.source === "remote" && selected.session_id && selected.active_index !== index.digest) {
       const action = await vscode.window.showInformationMessage(
-        `已解析 ${path.basename(file)}，找到 ${index.variables?.length ?? 0} 个变量字段。当前已连接远程香橙派「${selected.name}」，是否将索引同步到远端？`,
-        { modal: true }, "同步到香橙派", "暂不同步",
+        `已解析 ${path.basename(file)}，找到 ${index.variables?.length ?? 0} 个变量字段。当前已连接车端「${selected.name}」，是否将索引同步到远端？`,
+        { modal: true }, "同步到车端", "暂不同步",
       );
-      if (action === "同步到香橙派") {
+      if (action === "同步到车端") {
         await this.syncRemoteIndex(index, selected);
         await this.refresh();
-        captured = this.snapshot ?? captured;
-        selected = this.selected(captured);
+        const latest = this.selected();
+        if (this.temporaryKey(latest) !== this.temporaryKey(selected) || registeredDevice(latest,this.index)) {
+          throw new Error("同步完成后设备会话已切换，已取消后续绑定。");
+        }
+        captured = this.snapshot;
+        selected = latest;
         vscode.window.showInformationMessage(
-          `索引已同步到 ${selected?.name || "香橙派"} · ${index.variables?.length ?? 0} 个变量字段`,
+          `索引已同步到 ${selected?.name || "车端"} · ${index.variables?.length ?? 0} 个变量字段`,
         );
       }
     }
     if (!selected?.online) return index;
     if (index.build_id !== selected.build_id) {
-      vscode.window.showWarningMessage("索引已导入供源码查询。绑定当前设备需要板上固件对应的 AXF。");
+      vscode.window.showWarningMessage("索引已导入供源码查询。绑定设备需要当前固件对应的 ELF 或 AXF。");
       return index;
     }
     if (index.digest === selected.active_index) {
@@ -937,22 +568,24 @@ class GatewayWatch {
     return index;
   }
 
-  async syncRemoteIndex(index, target) {
-    const latest = await request("workspace");
-    const current = this.selected(latest);
-    if (current?.source !== "remote" || !current.session_id ||
-        current.device_id !== target.device_id || current.session_id !== target.session_id) {
-      throw new Error("远程香橙派或设备会话已切换，已取消同步");
-    }
-    const query = new URLSearchParams({ device_id: current.device_id, session_id: current.session_id });
+  async syncRemoteIndex(index, target, verify) {
     const result = await vscode.window.withProgress({
       location: vscode.ProgressLocation.Notification,
-      title: `同步索引到 ${current.name}`,
-    }, () => request(`indexes/edge/import?${query}`, {
-      method: "POST", body: JSON.stringify(index), raw: true,
-    }));
+      title: `同步索引到 ${target.name || target.device_id}`,
+    }, async () => {
+      const body = JSON.stringify(index);
+      const latest = await request("workspace");
+      verify?.(latest);
+      const current = this.selected(latest);
+      if (registeredDevice(current,this.index) || !current?.online || current.source !== "remote" || !current.session_id ||
+          current.device_id !== target.device_id || current.session_id !== target.session_id) {
+        throw new Error("车端或设备会话已切换，已取消同步");
+      }
+      const query = new URLSearchParams({ device_id: current.device_id, session_id: current.session_id });
+      return request(`indexes/edge/import?${query}`, {method: "POST", body, raw: true});
+    });
     if (!result || result.digest !== index.digest) {
-      throw new Error("香橙派返回的索引与本地解析结果不一致");
+      throw new Error("车端返回的索引与本地解析结果不一致");
     }
     return result;
   }
@@ -962,9 +595,10 @@ class GatewayWatch {
     await this.refresh();
     const captured = this.snapshot;
     const selected = this.selected(captured);
+    if (registeredDevice(selected,this.index)) throw new Error("Linux 车控程序会自动注册变量，不支持绑定 ELF 索引。");
     if (!selected?.online || !selected.build_id) throw new Error("请先连接带构建标识的设备。");
-    const indexes = (await request("indexes")).filter((index) => index.build_id === selected.build_id);
-    if (!indexes.length) throw new Error("尚无匹配索引，请先导入当前固件的 AXF。");
+    const indexes = (await request("indexes")).filter(index => index.arch !== LOGICAL_ARCH && index.build_id === selected.build_id);
+    if (!indexes.length) throw new Error("尚无匹配索引，请先导入当前固件的 ELF 或 AXF。");
     const choice = await vscode.window.showQuickPick(indexes.map((index) => ({
       label: `${index.source} · ${index.build_id.slice(0, 8)}`, description: index.digest.slice(0, 8), index,
     })), {placeHolder: `为 ${selected.name} 绑定已导入的匹配索引`});
@@ -976,7 +610,9 @@ class GatewayWatch {
     await this.refresh();
     const captured = this.snapshot;
     const device = this.selected(captured);
-    if (!device?.online || !this.index) throw new Error("请先连接设备并绑定匹配的固件索引。");
+    if (!device?.online || !this.index || this.index.digest !== device.active_index) {
+      throw new Error(registeredDevice(device) ? "等待 Linux 车控程序连接并注册变量。" : "请先连接设备并绑定匹配的固件索引。");
+    }
     const variables = this.index.variables.filter((item) => item.readable);
     const files = [...new Set(variables.map((item) => item.file).filter(Boolean))].sort((a, b) => a.localeCompare(b));
     const file = files.length > 1 ? await vscode.window.showQuickPick([chooseFile, ...files],
@@ -999,7 +635,11 @@ class GatewayWatch {
       matchOnDetail: true, matchOnDescription: true,
       placeHolder: "从活动索引选择变量（可搜索中文名、标签或文件）",
     });
-    if (chosen) await this.fromEditor("watch",variables.find(v=>v.key===chosen.key));
+    if (!chosen) return;
+    if (this.temporaryKey(this.selected()) !== this.temporaryKey(device) || this.selected()?.active_index !== device.active_index) {
+      throw new Error("设备或活动索引已切换，请重新选择变量。");
+    }
+    await this.fromEditor("watch", variables.find(v => v.key === chosen.key), device);
   }
 
   togglePlot(row) {
@@ -1057,18 +697,22 @@ class GatewayWatch {
   }
 
   changeWatch(key, period, temporary, scheme, captured = this.snapshot) {
-    if(!temporary)throw new Error("请在方案管理中选择要编辑的订阅组");
-    return this.change("watch_temporary", {key, period, scheme}, captured);
+    const plans=this.schemeOptions(captured);
+    if(!temporary&&plans.active&&Array.isArray(plans.groups))throw new Error("请在方案管理中选择要编辑的订阅组");
+    return this.change(temporary ? "watch_temporary" : "watch", {key, period, scheme}, captured);
   }
 
-  async fromEditor(action, variable) {
+  async fromEditor(action, variable, expectedDevice) {
     await ready();
     await this.refresh(true);
     const captured = this.snapshot;
     const device = this.selected(captured);
     const index = this.index;
-    if (!device?.online) throw new Error("请先在网关 Watch 中连接并选中设备。");
-    if (!index || index.digest !== device.active_index) throw new Error("当前设备未绑定固件索引。请先导入板上固件对应的 ELF/AXF。");
+    if (!device?.online) throw new Error("请先在 SmartCar 中连接并选择设备。");
+    if (expectedDevice && (this.temporaryKey(device) !== this.temporaryKey(expectedDevice) ||
+        device.active_index !== expectedDevice.active_index)) throw new Error("设备或活动索引已切换，请重新选择变量。");
+    if (!index || index.digest !== device.active_index) throw new Error(registeredDevice(device) ?
+      "正在等待车控程序注册变量，请检查设备连接。" : "当前设备未绑定固件索引。请先导入板上固件对应的 ELF/AXF。");
     variable ??= await this.variableAtCursor(index.variables);
     if (!variable) return;
     const file = sourcePath(variable.file);
@@ -1079,22 +723,23 @@ class GatewayWatch {
         return item.key === variable.key && file === source && item.scope === variable.scope &&
           item.type_name === variable.type_name && Number(item.size) === Number(variable.size);
       }
+      if (index.arch === LOGICAL_ARCH || variable.section === ".registered") return false;
       return Number(item.address) === Number(variable.address) && (file === source || file.endsWith(`/${source}`));
     });
     if (matches.length !== 1) throw new Error(`${variable.name} 与板上固件的索引不一致。请从网关 Watch 的活动索引选择。`);
-    if (action !== "annotate" && !matches[0].readable) {
+    if (action !== "annotate" && action !== "generate" && !matches[0].readable) {
       throw new Error(`${variable.name} 没有可监看的标量地址。请选择具体成员。`);
     }
     const current = this.selected();
     if (current?.device_id !== device.device_id || current?.session_id !== device.session_id ||
         current?.active_index !== index.digest) throw new Error("当前设备或活动索引已切换，请重新选择变量。");
-    if (action === "annotate") {
+    if (action === "annotate" || action === "generate") {
       const target = {
         build_id: index.build_id || device.build_id || "",
         index_digest: index.digest,
         var_key: matches[0].key,
       };
-      return this.openAnnotation(target);
+      return action === "generate" ? this.annotationAI.run("single", target) : this.openAnnotation(target);
     }
     const period = defaultPeriod(device);
     if (action === "quick" || action === "watch") {
@@ -1133,11 +778,17 @@ class GatewayWatch {
   async write(row, inline) {
     const captured = this.snapshot;
     const selected = this.selected(captured);
+    if (!selected?.online || !selected.active_index) throw new Error("请连接设备并绑定固件索引。");
     const latest = (await request("latest"))[selected.device_id];
-    if (this.selected()?.session_id !== selected.session_id || latest?.session_id !== selected.session_id) {
+    const current = () => {
+      const d = this.selected();
+      return d?.online && d.device_id === selected.device_id && d.session_id === selected.session_id &&
+        d.active_index === selected.active_index && captured.instance_id === this.snapshot?.instance_id;
+    };
+    if (!current() || latest?.session_id !== selected.session_id) {
       throw new Error("设备会话已切换，请重新确认。");
     }
-    const old = latest.values[row.key];
+    const old = latest.values?.[row.key];
     if (old === undefined || old === null) {
       throw new Error("尚无可确认的读数。收到首个有效样本后可调参。");
     }
@@ -1153,22 +804,22 @@ class GatewayWatch {
     if (persist && !selected.param_flash) throw new Error("设备未启用参数 Flash。");
     const prompt=selected.name+" · "+row.name+" = "+value+(persist?"，读回后保存到车端 Flash？":"，确认写入 RAM？");
     if(await vscode.window.showWarningMessage(prompt,{modal:true},"写入")!=="写入")return;
+    if (!current()) throw new Error("设备会话或固件索引已切换，请重新确认。");
     const version = selected.writes?.[row.key]?.version || 0;
-    if (inline && inline.version !== version) throw new Error("变量已被修改，请重新确认。");
+    if ((inline && inline.version !== version) || (this.selected().writes?.[row.key]?.version||0)!==version) throw new Error("变量已被修改，请重新确认。");
     let control;
     try {
       if (selected.source==="remote" || selected.transport==="remote" || this.health?.mode==="edge" || persist) {
         control=(await this.change("control",{},captured)).control_id;
         if(!control)throw new Error("未取得控制权，已取消写入");
       }
-      const target = this.selected();
-      if (target?.device_id !== selected.device_id || target?.session_id !== selected.session_id || target?.active_index !== selected.active_index) {
+      if (!current()) {
         throw new Error("设备会话或固件索引已切换，请重新确认。");
       }
       const result = await this.change("write", {key: row.key, index: selected.active_index, value, persist,
         control_id: control, write_version: selected.writes?.[row.key]?.version || 0});
       if (result.state === "verified" && (!persist || result.flash === "saved")) {
-        if (persist) this.view.lastAux=0;
+        if (persist) this.view.flash?.observeSave(row.key,result);
         if (result.flash_record_error) vscode.window.showWarningMessage("Flash 账本未更新 · "+result.flash_record_error);
         vscode.window.setStatusBarMessage(`已读回 ${result.value}${persist ? "，已保存到车端 Flash" : ""}`, 4000);
         return true;

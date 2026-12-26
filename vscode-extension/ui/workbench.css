@@ -1,178 +1,270 @@
-*{box-sizing:border-box}
-body{padding:0;color:var(--vscode-foreground);font:var(--vscode-font-size)/1.5 var(--vscode-font-family);--muted:var(--vscode-descriptionForeground);--line:var(--vscode-widget-border,var(--vscode-panel-border));--hover:var(--vscode-list-hoverBackground);--link:var(--vscode-textLink-foreground)}
-.full{padding:10px clamp(6px,3vw,34px) 24px}
-.full main{max-width:940px;margin:auto}
-button,input,select{min-width:0;max-width:100%;font:inherit;color:inherit}
-button{background:none;border:0;padding:4px 6px;border-radius:3px;cursor:pointer;overflow-wrap:anywhere}
-button:hover:enabled,.row:hover{background:var(--hover)}
-button:disabled{cursor:default;opacity:.6}
-button:focus-visible,input:focus-visible,select:focus-visible{outline:1px solid var(--vscode-focusBorder);outline-offset:-1px}
-#notice:not(:empty){padding:6px 10px;background:var(--vscode-inputValidation-errorBackground);color:var(--vscode-errorForeground);overflow-wrap:anywhere}
-input.entry,select{padding:4px 6px;background:var(--vscode-input-background);color:var(--vscode-input-foreground);border:1px solid var(--vscode-input-border,var(--line));border-radius:2px}
-select{background:var(--vscode-dropdown-background);color:var(--vscode-dropdown-foreground);flex-basis:80px}
-.entry{flex:1 1 70px}
-.connect{padding:5px 9px 10px;display:grid;gap:6px}
-.tools,.bar,.row,.empty{display:flex;align-items:center;gap:5px}
-.tools,.empty{flex-wrap:wrap}
-.bar{padding:2px 6px;background:var(--vscode-sideBarSectionHeader-background,var(--hover));border-top:1px solid var(--line)}
-.sub .bar{background:none;border-top:none;color:var(--muted);padding:2px 11px}
-.grow{flex:1;min-width:0;text-align:left}
-.title,.device,.full strong{font-weight:600}
-.sub .title{font-weight:400}
-.link{color:var(--link)}
-.ok{color:var(--vscode-testing-iconPassed,var(--link))}
-.danger{color:var(--vscode-errorForeground)}
-.primary,.primary:hover:enabled{background:var(--vscode-button-background);color:var(--vscode-button-foreground);padding-inline:10px}
-.pill{background:var(--vscode-badge-background);color:var(--vscode-badge-foreground)}
-.hint,.ms,.flags{font-size:.92em;color:var(--muted);overflow-wrap:anywhere}
-.row{padding:1px 5px 1px 14px;gap:2px;flex-wrap:wrap}
-.sym,.val{font-family:var(--vscode-editor-font-family,monospace);overflow-wrap:anywhere}
-.row .sym{flex-basis:68px}
-.val{color:var(--vscode-debugTokenExpression-number,var(--link));text-align:right;max-width:46%;font-variant-numeric:tabular-nums}
-.val:disabled{opacity:1}
-.ms{font-variant-numeric:tabular-nums;white-space:nowrap}
-.remove{font-size:16px;padding:1px 5px;color:var(--muted)}
-.remove:hover:enabled{color:var(--vscode-errorForeground)}
-.edit,.managed,.empty,.note,.inset,.outputs{padding:8px 12px}
-.note,.empty{line-height:1.7}
-.managed,.edit{border-top:1px solid var(--line);display:grid;gap:5px;min-width:0}
-.edit{background:var(--vscode-editorWidget-background)}
-.check{display:inline-flex;align-items:center;cursor:pointer;overflow-wrap:anywhere;min-height:24px}
-.check input{flex-shrink:0;accent-color:var(--vscode-focusBorder);margin:0 5px 0 0}
-.flags{gap:3px 14px;color:var(--vscode-foreground)}
-.outputs{border-top:1px solid var(--line);position:sticky;bottom:0;background:var(--vscode-sideBar-background,var(--vscode-editor-background))}
-.full .connect{display:flex;flex-wrap:wrap;align-items:center;gap:10px 20px}
-.full .connect select{flex:auto;max-width:240px}
-.full .managed{padding:11px 14px}
-.full .managed:hover{background:var(--hover)}
-.full .bar{padding-block:5px}
-@media(max-width:235px){.row{padding-left:6px}.row .sym{flex-basis:100%}.row .val{margin-left:auto}.tools{gap:2px}}
-.membership{display:inline-flex;align-items:center;gap:3px;min-width:0}
-.tiny{font-size:inherit;padding:3px}
-.inset .ok{margin-left:9px}
-.full .note{padding-bottom:0}
-#notice:empty{display:none}
-.source{justify-self:start;padding:0;font-size:.92em;text-align:left}
-.metadata,.managed,.connect,.bar{min-width:0;overflow-wrap:anywhere}
-.metadata{font-size:.93em;white-space:pre-wrap;padding:3px 6px;max-height:24rem;overflow:auto}
-.metadata summary{cursor:pointer;color:var(--link)}
-.meta{display:grid;grid-template-columns:5em 1fr;gap:5px;padding-block:2px}
-.trace{width:100%;height:110px;background:var(--vscode-editor-background);border-bottom:1px solid var(--line)}
-.bar{flex-wrap:wrap}
-.bar .title{flex-basis:78px}
-#notice:not(:empty){position:sticky;top:0;z-index:2}
-
-
-/* Watch and annotation editor share the active VS Code theme. */
-.variable { border-bottom: 1px solid var(--line); padding-block: 2px; }
-.variable-info { padding: 0 12px 2px 20px; }
-.raw { font-family: var(--vscode-editor-font-family, monospace); user-select: text; }
-.variable .val { font-weight: 600; }
-.variable .row { row-gap: 0; }
-.annotation-page { margin: 0 auto; padding: 0 clamp(10px, 4vw, 36px) 20px; max-width: 800px; overflow-wrap: anywhere; }
-.annotation-page h1 { font: 600 1.4em var(--vscode-editor-font-family, monospace); margin: 1.15em 0 .3em; }
-.annotation-page #app > .hint { margin: 3px 0; }
-.annotation-status { margin: 10px 0; color: var(--vscode-testing-iconPassed, var(--link)); }
-.annotation-status.dirty { color: var(--vscode-editorWarning-foreground); }
-.annotation-grid { border: 0; padding: 12px 0; margin: 0; min-width: 0; border-top: 1px solid var(--line);
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
-.annotation-grid .wide { grid-column: 1/-1; }
-.annotation-grid label { display: grid; gap: 4px; min-width: 0; }
-.annotation-grid .entry { padding: 6px 8px; width: 100%; border-radius: 2px; }
-.annotation-grid textarea { background: var(--vscode-input-background); color: var(--vscode-input-foreground);
-  font: inherit; border: 1px solid var(--vscode-input-border, var(--line)); resize: vertical; min-height: 72px; }
-.annotation-grid textarea:focus { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
-.mapping { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; margin-bottom: 6px; }
-.annotation-actions { border-top: 1px solid var(--line); position: sticky; bottom: 0; padding: 12px 0;
-  background: var(--vscode-editor-background); }
-.annotation-actions .danger { margin-left: auto; }
-.conflict { background: var(--vscode-inputValidation-warningBackground); padding: 12px; border-left: 3px solid var(--vscode-editorWarning-foreground); }
-.conflict p { white-space: pre-wrap; }
-.revisions { margin: 10px 0; }
-.revisions summary { cursor: pointer; font-weight: 600; }
-.revision { display: flex; align-items: baseline; gap: 8px; padding-block: 8px; border-bottom: 1px solid var(--line); }
-@media(max-width: 410px) {
-  .annotation-grid { grid-template-columns: minmax(0,1fr); gap: 8px; }
-  .annotation-page { padding-inline: 10px; }
+/* Inherit the editor's theme, including light and high-contrast variants. */
+* { box-sizing: border-box; }
+[hidden], #notice:empty, .flags:empty, .group-picks:empty { display: none !important; }
+body {
+  --muted: var(--vscode-descriptionForeground);
+  --line: var(--vscode-panel-border, var(--vscode-widget-border, var(--rule)));
+  --rule: color-mix(in srgb, var(--vscode-foreground) 11%, transparent);
+  --hover: var(--vscode-list-hoverBackground);
+  --link: var(--vscode-textLink-foreground);
+  --mono: var(--vscode-editor-font-family, monospace);
+  --surface: var(--vscode-editor-background);
+  margin: 0; padding: 0; background: var(--surface); color: var(--vscode-foreground);
+  font: var(--vscode-font-size,13px)/1.45 var(--vscode-font-family,system-ui);
+  overflow-wrap: anywhere; font-variant-numeric: tabular-nums;
 }
-.subscriptions{display:grid;gap:5px;min-width:0;overflow-wrap:anywhere;font-size:.95em}
-.variable .subscriptions{padding:3px 12px 8px 18px}
-.source-row{background:var(--vscode-textBlockQuote-background,var(--hover));padding:2px 6px;border-left:2px solid var(--link)}
-.source-label{color:var(--vscode-foreground)}
-.source-row button{min-height:26px;padding:3px 6px}
-.save-to{justify-self:start;width:min(100%,22em)}
-.flags:empty{display:none}
-.plan-library .managed { border-left:2px solid var(--vscode-focusBorder); margin:4px 8px; background:var(--vscode-textBlockQuote-background); }
-.plan-library .tools { padding-block:2px; }
-.variable { margin:6px; border:1px solid var(--line); border-radius:5px; }
-.source-row { min-height:30px; }
+body.side { --surface: var(--vscode-sideBar-background, var(--vscode-editor-background)); }
+body.monitor { --surface: var(--vscode-panel-background, var(--vscode-editor-background)); }
+button, input.entry, select, textarea {
+  font: inherit; color: inherit; min-width: 0; max-width: 100%; border-radius: 2px;
+  padding: 3px 6px; border: 1px solid transparent;
+}
+button { background: none; cursor: pointer; overflow-wrap: anywhere; min-height: 26px; }
+button.secondary { border-color: var(--vscode-button-border, var(--line)); }
+button.secondary:hover:enabled { border-color: var(--vscode-focusBorder); }
+#app[aria-busy=true] { cursor: progress; }
+#app[aria-busy=true] button { cursor: progress; opacity: .7; }
+#app[aria-busy=true]::after { content: ""; position: fixed; z-index: 3; inset: 0 0 auto; height: 2px; background: var(--vscode-progressBar-background,var(--link)); }
+button:hover:enabled { background: var(--hover); }
+button:disabled { cursor: default; opacity: .55; }
+:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+button.primary {
+  color: var(--vscode-button-foreground); background: var(--vscode-button-background);
+  border-color: var(--vscode-button-border, transparent); padding-inline: 10px;
+}
+button.primary:hover:enabled { background: var(--vscode-button-hoverBackground, var(--vscode-button-background)); }
+input.entry[aria-invalid=true] { border-color: var(--vscode-inputValidation-errorBorder,var(--vscode-errorForeground)); }
+input.entry, textarea {
+  background: var(--vscode-input-background); color: var(--vscode-input-foreground);
+  border-color: var(--vscode-input-border, var(--rule));
+}
+select {
+  background: var(--vscode-dropdown-background); color: var(--vscode-dropdown-foreground);
+  border-color: var(--vscode-dropdown-border, var(--line));
+}
+.entry { flex: 1 1 70px; }
+.check { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; min-height: 24px; }
+.check:has(input:disabled) { cursor: default; color: var(--muted); }
+.check input { flex: none; margin: 0; accent-color: var(--vscode-focusBorder); }
+#notice:not(:empty) {
+  position: sticky; top: 0; z-index: 3; padding: 6px 10px; max-height: 40vh; overflow: auto;
+  color: var(--vscode-errorForeground); background: var(--vscode-inputValidation-errorBackground, var(--surface));
+  border-left: 2px solid var(--vscode-inputValidation-errorBorder, var(--vscode-errorForeground));
+}
+.tools, .bar, .log-controls, .group-picks, .watch-options {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0;
+}
+.tools > *, .bar > *, .watch-row > *, .managed, .device, .connect, .plan-tools { min-width: 0; }
+.grow { flex: 1; min-width: 0; text-align: left; }
+.title, .device, strong { font-weight: 600; }
+.hint, .flags { font-size: .93em; color: var(--muted); }
+.link { color: var(--link); }
+.ok { color: var(--vscode-testing-iconPassed, var(--link)); }
+.danger { color: var(--vscode-errorForeground); }
+.external::after { content: " ↗"; }
+.sym, .val, .raw, .raw-symbol, [data-age] { font-family: var(--mono); user-select: text; }
+.raw-symbol { font-size: .91em; color: var(--muted); display: block; font-weight: 400; }
+.empty, .note, .inset, .managed { padding: 9px 12px; }
+.empty, .note { line-height: 1.65; }
+.managed { display: grid; gap: 4px; border-top: 1px solid var(--rule); }
+.managed:first-child { border-top: 0; }
+.managed:hover { background: var(--hover); }
+.bar {
+  background: var(--vscode-sideBarSectionHeader-background, transparent);
+  color: var(--vscode-sideBarSectionHeader-foreground, inherit);
+  border-top: 1px solid var(--vscode-sideBarSectionHeader-border, var(--line));
+  padding: 3px 8px;
+}
+.title[aria-expanded] { display: flex; align-items: center; gap: 8px; }
+.title[aria-expanded]::before {
+  content: ""; width: 6px; height: 6px; flex: none; margin-left: 1px;
+  border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg);
+}
+.title[aria-expanded=true]::before { transform: rotate(45deg); margin-bottom: 3px; }
+.bar .title { flex-basis: 78px; }
+.bar button { padding-inline: 4px; }
+.bar > .hint { margin-right: 4px; }
+.append-help { padding: 6px 12px; line-height: 1.55; }
+.plan-library .title { flex-basis: 70px; }
+.plan-library .current-plan { box-shadow: inset 2px 0 var(--vscode-focusBorder); }
+.plan-library .managed { padding-block: 5px; }
+.plan-library .managed > .tools:not(:first-child) { margin-left: 10px; }
+.plan-library .managed > .sym { margin: 6px 0 0 10px; }
+.source { text-align: left; justify-self: start; }
 
-.side-device{display:flex;flex-wrap:wrap;align-items:center;gap:2px}
-.side-device .device{flex:0 0 100%;text-align:left;padding:0;overflow-wrap:anywhere}
-.side-device button:not(.device){padding:1px 6px}
-.side .connect{gap:2px;padding-bottom:4px}
-.side .connect .metadata{padding:0}
-.side .connect+.managed{padding:5px 9px}
-.side .plan-library .managed{padding:2px 6px;border:0;margin:0;background:transparent}
-.side .plan-library .tools{gap:3px}
-.side .plan-library .tools .title{flex-basis:58px}
-.side .bar{gap:2px}
-.side .bar button{padding-inline:4px}
+/* A compact device header, an action strip and the shared plan library. */
+.connect, .plan-tools { display: grid; gap: 6px; padding: 12px; align-content: start; }
+.connect { grid-template-columns:minmax(0,1fr); }
+.device-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.device-name { font-size: 1.12em; line-height: 1.35; min-width: 0; }
+.connection-state { display: inline-flex; align-items: center; flex: none; font-size: .92em; }
+.device::before, .connection-state::before {
+  content: ""; display: inline-block; width: 7px; height: 7px; margin: 0 6px 1px 0;
+  border-radius: 50%; background: var(--muted);
+}
+.device.ok { color: var(--vscode-foreground); }
+.device.ok::before { background: var(--vscode-testing-iconPassed,var(--link)); }
+.connection-state::before { background: currentColor; }
+.warning { color: var(--vscode-editorWarning-foreground); }
+.connection-error {
+  overflow-wrap: anywhere; color: var(--vscode-errorForeground);
+  border-left: 2px solid currentColor; padding: 4px 8px;
+}
+.device-state { gap: 5px 9px; }
+[data-age] { margin-left: auto; }
+.connection-actions { gap: 3px 7px; }
+.connection-actions .link:first-child { padding-left: 0; }
+.index-needed { display: grid; gap: 6px; border-left: 2px solid var(--link); padding-left: 8px; }
+.metadata { max-height: 24rem; overflow: auto; }
+.metadata summary { cursor: pointer; padding: 2px 0; color: var(--muted); }
+.metadata summary:hover { color: var(--link); }
+.meta { display: grid; grid-template-columns: minmax(46px,5em) minmax(0,1fr); gap: 6px; padding-block: 3px; }
+.meta span + span { font-family: var(--mono); user-select: text; }
+.detail-actions, .index-actions { margin-top: 4px; }
+.shortcuts, .monitor-shortcuts { gap: 6px; padding: 6px 12px; }
+.side .shortcuts { display:grid; grid-template-columns: 1fr 1fr; padding-block: 2px 6px; }
+.side .shortcuts button { min-height:30px; }
+.side .monitor-shortcuts { padding-block: 1px 8px; }
+.monitor-shortcuts button:first-child { color: inherit; font-weight: 600; padding-left: 0; }
+.monitor-shortcuts .hint { margin-right: auto; }
+.side .bar { gap: 1px; padding-block: 3px; }
+.side .bar .link, .monitor-shortcuts .link, .plan-actions .link { color: inherit; }
+.side .bar .link:hover, .monitor-shortcuts .link:hover, .plan-actions .link:hover { color: var(--link); }
+.side .bar .title { margin-right: auto; }
+.side .watch-grid { max-height: 56vh; overflow: auto; border-top:1px solid var(--line); }
+.side main > .web-links { padding: 8px; border-top: 1px solid var(--line); }
+.web-links { gap: 4px; }
+.web-links .external { color: var(--link); }
+.full main { width: min(100%, 1120px); margin: auto; padding: 14px clamp(10px, 2vw, 28px) 24px; }
+.management-title { margin: 2px 0 12px; font-size: 1.38em; font-weight: 600; }
+.management-head { display: grid; grid-template-columns: minmax(240px,1fr) minmax(0,1.9fr); border-block: 1px solid var(--line); }
+.plan-tools { border-left: 1px solid var(--line); align-content: center; gap: 8px; }
+.plan-tools select { flex-basis: 105px; margin: 0 6px; }
+.plan-actions { gap: 2px; }
+.full .bar { min-height: 40px; gap: 8px; }
+.full .shortcuts { padding: 8px 10px; }
+.full .shortcuts .web-links { margin-left: auto; }
+.full .managed { padding: 9px 12px; }
+.full .managed .tools { gap: 4px 10px; }
+@media (max-width: 740px) {
+  .management-head { display: block; }
+  .plan-tools { border-left: 0; border-top: 1px solid var(--rule); }
+}
+@media (max-width: 290px) {
+  .connect, .side .shortcuts, .side .monitor-shortcuts { padding-inline: 8px; }
+  .device-head { flex-wrap: wrap; gap: 5px; }
+  .side .bar { padding-inline: 5px; }
+  .side .bar button { padding-inline: 2px; }
+  .side .bar .link { font-size: .92em; }
+  .side .bar > .hint { margin-right: 0; }
+  .side .shortcuts button, .monitor-shortcuts button { padding-inline: 3px; }
+  .side .plan-library .managed > .tools:first-child > .hint { flex-basis: 100%; }
+}
 
-.shortcuts,.monitor-tools{padding:4px 9px}
-.monitor-tools{border-bottom:1px solid var(--line)}
-.monitor-tools>.hint{margin-right:auto}
-.monitor-tabs{display:flex;align-items:flex-end;gap:2px;padding:3px 8px 0;border-bottom:1px solid var(--line);background:var(--vscode-panel-background)}
-.monitor-tab{padding:4px 10px;border-radius:3px 3px 0 0;color:var(--muted)}
-.monitor-tab.active{color:var(--vscode-foreground);background:var(--vscode-tab-activeBackground,var(--hover));box-shadow:inset 0 -2px var(--vscode-focusBorder)}
-.monitor-pane{flex:1 1 auto;min-height:0;overflow:auto}
-.monitor-pane .watch-grid{flex:none;overflow:visible}
-.monitor-pane .log-list{max-height:none;overflow:visible}
-.group-picks{display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;max-width:100%;padding-right:6px}
-.group-picks .check{white-space:nowrap}
-.monitor-view{display:flex;flex-direction:column;height:100%}
-.monitor #app{min-height:0;flex:1}
-.monitor{height:100vh;display:flex;flex-direction:column;overflow:hidden}
-.watch-grid{overflow:auto;flex:1}
-.watch-row{display:grid;grid-template-columns:minmax(130px,2fr) minmax(86px,1fr) 116px minmax(134px,1.2fr) 50px 46px minmax(110px,1fr) 48px;align-items:center;gap:6px;min-width:792px;padding:2px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
-.watch-row:hover,.watch-row:focus-within{background:var(--hover)}
-.watch-row.columns{position:sticky;top:0;z-index:1;background:var(--vscode-panel-background);padding-block:5px}
-.watch-row :is(.sym,.val,.entry){font:var(--vscode-editor-font-size)/1.4 var(--vscode-editor-font-family);font-variant-numeric:tabular-nums;min-width:0;max-width:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:2px 4px}
-.sym .raw-symbol{display:block;white-space:normal;overflow-wrap:anywhere;color:var(--muted);font:400 .92em/1.4 var(--vscode-editor-font-family,monospace);user-select:text}
-.watch-row .sym:has(.raw-symbol),.watch-row .val{white-space:normal;overflow-wrap:anywhere}
-.watch-row .val{text-align:left;color:var(--vscode-debugTokenExpression-number,var(--link))}
-.watch-row :nth-child(5),.watch-row :nth-child(6),.watch-row :nth-child(8){text-align:center;justify-content:center}
-.watch-row button,.watch-options select{padding:2px 5px}
-.watch-options select{width:100%}
-.period-cell,.value-cell{display:flex;align-items:center;min-width:0}
-.period-cell button,.value-cell button{flex:none}
+/* The monitor scrolls below the tabs. Keep columns aligned while values change. */
+.monitor { height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+.monitor #app, .monitor-view { min-height: 0; display: flex; flex: 1; flex-direction: column; }
+.monitor-head { display: flex; align-items: center; flex-wrap: wrap; border-bottom: 1px solid var(--line); max-height: 46vh; overflow: auto; flex-shrink: 0; }
+.monitor-tabs { display: flex; flex-wrap: wrap; gap: 3px 12px; padding-inline: 12px; }
+.monitor-tab {
+  padding: 7px 3px; border-radius: 0; color: var(--vscode-panelTitle-inactiveForeground, var(--muted));
+  border-bottom-width: 2px;
+}
+.monitor-tab.active {
+  color: var(--vscode-panelTitle-activeForeground, var(--vscode-foreground));
+  border-bottom-color: var(--vscode-panelTitle-activeBorder, var(--vscode-focusBorder));
+}
+.monitor-tools { flex: 1 1 auto; padding: 3px 10px; justify-content: flex-end; min-width: 0; }
+.monitor-tools strong.device { max-width: 24em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.monitor-tools .device { margin-right: auto; }
+.monitor-tools > button { color: var(--vscode-foreground); }
+.monitor-tools .web-links { margin-left: 2px; border-left: 1px solid var(--line); padding-left: 4px; }
+.monitor-pane { flex: 1; min-height: 0; overflow: auto; }
+.list-filter { padding: 5px 12px; gap: 8px; border-bottom: 1px solid var(--rule); }
+.list-filter input { width: min(100%, 320px); flex: 1 1 110px; max-width: 26rem; }
+.list-filter [role=status] { font-variant-numeric: tabular-nums; white-space:nowrap; }
+.list-filter button { padding-inline: 2px; }
+.side .list-filter { padding-inline: 8px; }
+.watch-grid .empty .link { margin-left: 6px; }
+@media (forced-colors: active) {
+  .monitor-tab.active { border-bottom-color: Highlight; }
+  button { border-color: ButtonText; }
+  input:focus-visible, button:focus-visible { outline: 2px solid Highlight; }
+}
+.group-picks, .log-switches { gap: 4px 16px; padding: 5px 12px; border-bottom: 1px solid var(--rule); }
+.watch-row {
+  display: grid; align-items: center; gap: 6px; padding: 5px 12px;
+  grid-template-columns: minmax(100px,2fr) minmax(78px,1fr) 116px minmax(120px,1.5fr) 50px 66px minmax(106px,1.3fr) 48px;
+  border-bottom: 1px solid var(--rule);
+}
+.watch-row:hover, .watch-row:focus-within { background: var(--hover); }
+.watch-row.columns { background: var(--surface); position: sticky; top: 0; z-index: 1; padding-block: 6px; }
+.watch-row .sym, .watch-row .val, .watch-row input {
+  font-family: var(--mono); font-size: var(--vscode-editor-font-size, 1em);
+}
+.watch-row .val { color: var(--vscode-debugTokenExpression-number, var(--vscode-foreground)); }
+.watch-row .val, .columns > :nth-child(2) { text-align: right; padding-right: 10px; }
+.watch-row > :is(:nth-child(5),:nth-child(6),:nth-child(8)) { text-align: center; justify-content: center; }
+.watch-row button { padding: 2px 4px; }
+.watch-row button.danger { color: var(--muted); }
+.watch-row .watch-options button, .period-cell button { color: var(--vscode-foreground); }
+.watch-row .watch-options button:hover, .period-cell button:hover { color: var(--link); }
+.watch-row button.danger:hover { color: var(--vscode-errorForeground); }
+.period-cell, .value-cell { display: flex; align-items: center; gap: 2px; }
+.period-cell button, .value-cell button { flex: none; }
+.watch-row .entry { width: 100%; padding: 2px 5px; }
+.watch-options { gap: 0 3px; }
+.watch-options .hint { max-width: 100%; }
+.watch-grid .empty { text-align: center; padding: 26px 12px; }
+@media (max-width: 825px) {
+  .watch-row.columns { display: none; }
+  .watch-row { grid-template-columns: minmax(0,1fr) minmax(0,1fr) auto; padding: 8px 10px; gap: 5px; }
+  .watch-row .sym { grid-column: 1 / 3; }
+  .watch-row .val { padding: 0; max-width: 9em; }
+  .period-cell, .value-cell { grid-column: 1 / -1; }
+  .period-cell::before, .value-cell::before { flex: 0 0 4.5em; color: var(--muted); font-size: .93em; }
+  .period-cell::before { content: "周期 ms"; }
+  .value-cell::before { content: "目标值"; }
+  .watch-row > button:nth-child(5)::after { content: " Flash"; }
+  .watch-row > .check { flex-wrap: wrap; }
+  .watch-row > .check[data-readonly=false]::after { content: "MCP 授权"; }
+  .watch-options { grid-row: 5; grid-column: 1 / -1; }
+  .watch-row > :last-child { grid-row: 4; grid-column: 3; }
+}
+@media (min-width: 610px) and (max-width: 825px) {
+  .watch-row { grid-template-columns: minmax(0,1fr) minmax(0,1fr) 85px 78px 55px; }
+  .watch-row .val { grid-column: 3 / -1; max-width: none; }
+  .period-cell { grid-column: 1; }
+  .period-cell::before, .value-cell::before { flex-basis: auto; }
+  .value-cell { grid-column: 2; }
+  .watch-row > :last-child { grid-row: 2; grid-column: 5; }
+  .watch-options { grid-row: 3; }
+}
+@media (max-width: 480px) {
+  .monitor-head { max-height: 45vh; overflow: auto; }
+  .monitor-tools { justify-content: flex-start; }
+  .monitor-tools .web-links { border-left: 0; padding-left: 0; margin-left: 0; }
+}
 
+/* Log selection and subscription details */
+.log-controls { gap: 6px; padding: 6px 12px; border-bottom: 1px solid var(--rule); }
+.log-controls select { max-width: min(190px,100%); }
+.log-period { flex-wrap: nowrap; gap: 5px; }
+.log-controls input[type=number] { width: 6em; flex: 0 1 6em; }
+.log-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-left: auto; }
+.log-list { max-height: 26rem; overflow: auto; }
+.monitor-pane .log-list { max-height: none; overflow: visible; }
+.log-site .check { font-family: var(--mono); overflow-wrap: anywhere; }
+.log-site .check input { flex-shrink:0; }
+.log-site .flags { gap: 3px 6px; }
+.pill { padding: 1px 5px; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); }
+.log-site .pill { font-size: .9em; }
 
-.side .shortcuts{padding:4px 6px;gap:2px}
-.side .shortcuts button{padding:3px 5px}
-
-.monitor-tools .watch-group-pick{flex:0 1 auto;width:auto;max-width:min(22em,100%);font-family:var(--vscode-font-family);font-size:var(--vscode-font-size);font-weight:400;appearance:auto;padding:2px 6px}
-.watch-options .hint{display:block;font-size:.92em;white-space:normal;overflow-wrap:anywhere}
-.log-controls{display:flex;flex-wrap:wrap;align-items:center;gap:5px;padding:5px 10px;border-bottom:1px solid var(--line)}
-.log-controls select{max-width:190px}
-.log-controls input[type=number]{width:70px;padding:3px 5px;background:var(--vscode-input-background);color:var(--vscode-input-foreground);border:1px solid var(--vscode-input-border,var(--line));border-radius:2px}
-.log-actions{display:flex;gap:4px;margin-left:auto}
-.log-list{max-height:26rem;overflow:auto}
-.log-site .flags{gap:3px 6px}
-.log-site .pill{padding:0 5px;font-size:.88em}
-.log-site .tools .hint{white-space:normal;overflow-wrap:anywhere}
-
-.side .watch-grid{max-height:50vh}
-@media(max-width:790px){
-  .watch-row.columns{display:none}
-  .watch-row{min-width:0;padding:6px;gap:4px;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto}
-  .watch-row .sym{grid-column:1/3}
-  .watch-row .val{text-align:right;max-width:96px}
-  .watch-row .period-cell,.watch-row .value-cell{grid-column:1/-1}
-  .period-cell::before{content:"周期 ms";margin-right:5px;color:var(--muted)}
-  .watch-row>button:nth-child(5)::after{content:" Flash"}
-  .watch-row>.check::after{content:"MCP"}
-  .watch-options{grid-row:5;grid-column:1/-1}
-  .watch-options:empty{display:none}
-  .watch-row>button:last-child{grid-row:4;grid-column:3}
+/* A registered Linux program has no MCU Flash. Hide the unsupported column,
+   keeping its RAM and MCP controls in the same order as the serial view. */
+.watch-grid[data-registered=true] .watch-row > :nth-child(5) { display:none; }
+@media (min-width:826px) {
+  .watch-grid[data-registered=true] .watch-row {
+    grid-template-columns: minmax(100px,2fr) minmax(78px,1fr) 116px minmax(120px,1.5fr) 66px minmax(106px,1.3fr) 48px;
+  }
 }

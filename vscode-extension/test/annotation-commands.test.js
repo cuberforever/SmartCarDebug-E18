@@ -52,6 +52,8 @@ test("package.json exposes compact controls and the bottom panel", () => {
   assert.equal(pkg.contributes.views["smartcar-monitor"][0].id,"smartcar.watch");
   for(const name of ["annotate","annotateAtCursor","refreshAnnotations","plot","vofa","mcpGrant","mcpStatus","mcpRevoke"])
     assert(!byId.has("rt1064Agent.gateway."+name));
+  for (const name of ["generateAnnotation","generateAnnotations","annotationJobs"])
+    assert.ok(byId.has("rt1064Agent.gateway."+name));
   for(const name of ["Start","Stop","Copy","Configure"])
     assert.ok(commands.some(c=>(c.command||c)==="rt1064Agent.gateway.mcp"+name));
   for (const old of ["elfAddress.loadIndex", "elfAddress.openDeclaration", "rt1064Agent.gateway.add",
@@ -302,6 +304,27 @@ test("annotation commands · CodeLens, QuickPick, Hover, cursor flow and legacy 
   assert.ok(state.status.some((message) => message.includes("变量标注已刷新")));
   assert.equal(host.annotationSummary("k1").display_name, "左轮速度");
 
+  // Only a trusted, active index with a blank annotation gets an AI lens.
+  health.capabilities.push("annotation_ai");
+  vscodeMock.workspace.isTrusted = true;
+  await host.refresh(true);
+  const generated=[];
+  const realRun=host.annotationAI.run;
+  host.annotationAI.run=async (mode,target)=>generated.push({mode,target});
+  const aiLenses=state.codeLens.provideCodeLenses(document).filter(l=>l.command.command==="rt1064Agent.gateway.generateAnnotation");
+  assert.equal(aiLenses.length,1);
+  assert.equal(aiLenses[0].range.start.line,1);
+  const aiTarget={build_id:BUILD,index_digest:DIGEST,var_key:"k2"};
+  await state.commands.get(aiLenses[0].command.command)(...aiLenses[0].command.arguments);
+  vscodeMock.window.activeTextEditor={document,selection:{active:{line:1,character:8}}};
+  await state.commands.get("rt1064Agent.gateway.generateAnnotation")();
+  await state.commands.get("rt1064Agent.gateway.generateAnnotations")();
+  await state.commands.get("rt1064Agent.gateway.annotationJobs")();
+  assert.deepEqual(generated,[{mode:"single",target:aiTarget},{mode:"single",target:aiTarget},
+    {mode:"batch",target:undefined},{mode:"recent",target:undefined}]);
+  host.annotationAI.run=realRun;
+  vscodeMock.window.activeTextEditor=undefined;
+
   // --- old gateway without the annotations capability ----------------------
   health = {service: "smartcar-debug", api_version: 1, mode: "host", mcu_handshake: "v2-direct",
     capabilities: ["workbench"]};
@@ -326,4 +349,32 @@ test("annotation commands · CodeLens, QuickPick, Hover, cursor flow and legacy 
   await state.commands.get("rt1064Agent.gateway.refreshAnnotations")();
   assert.ok(state.infos.some((message) => /未启用变量标注/.test(message)));
   assert.equal(annotationListCalls, annotationCallsBeforeLegacy);
+
+  // A Linux catalog uses logical slot ids. Never label them as raw addresses
+  // in CodeLens, quick picks or clipboard actions.
+  const registered=path.join(temp,"registered.json");
+  fs.writeFileSync(registered,JSON.stringify({
+    arch:"EM_SMARTCAR",digest:"e".repeat(64),
+    variables:[{...index.variables[0],section:".registered",address:28}]
+  }));
+  vscodeMock.window.showOpenDialog=async()=>[{fsPath:registered}];
+  await state.commands.get("elfAddress.loadIndex")();
+  const registeredLenses=state.codeLens.provideCodeLenses(document);
+  assert.match(registeredLenses[0].command.title,/注册槽位 #7/);
+  assert.doesNotMatch(registeredLenses[0].command.title,/0x0000001C/);
+  await state.commands.get("elfAddress.selectVariable")();
+  assert.match(state.lastPick[0].description,/注册槽位 #7/);
+  const clipboard=[];
+  vscodeMock.env={clipboard:{writeText:async text=>clipboard.push(text)}};
+  vscodeMock.window.activeTextEditor={document,selection:{active:{line:0,character:12}}};
+  await state.commands.get("elfAddress.copyAtCursor")();
+  assert.deepEqual(clipboard,[]);
+  assert.match(state.infos.at(-1),/不提供原生地址/);
+  assert(!registeredLenses.some(lens=>lens.command.command==="elfAddress.watchDeclaration"));
+  const localCalls=calls.length;
+  await state.commands.get("elfAddress.useDeviceIndex")();
+  const restored=state.codeLens.provideCodeLenses(document);
+  assert.match(restored[0].command.title,/0x20000000/);
+  assert(restored.some(lens=>lens.command.command==="elfAddress.watchDeclaration"));
+  assert.equal(calls.length,localCalls,"device index restore uses the existing cache");
 });

@@ -3,13 +3,13 @@
  * Build ID is the first 16 bytes of SHA-256 over the sorted manifest
  * (relative path + per-file SHA-256) of compiled sources and build config.
  * It is computed before compile and never from the linked AXF.
- * Input files: 29
- * Build ID: 3bc3f678c6ac2c9389817baa3b2f6d7c
+ * Input files: 34
+ * Build ID: d78e97a42a382e53c1d6d5d3df4e8720
  */
 #ifndef SMARTCAR_BUILD_ID_H
 #define SMARTCAR_BUILD_ID_H
 
-#define SMARTCAR_BUILD_ID_HEX "3bc3f678c6ac2c9389817baa3b2f6d7c"
-#define SMARTCAR_BUILD_ID_BYTES 0x3b, 0xc3, 0xf6, 0x78, 0xc6, 0xac, 0x2c, 0x93, 0x89, 0x81, 0x7b, 0xaa, 0x3b, 0x2f, 0x6d, 0x7c
+#define SMARTCAR_BUILD_ID_HEX "d78e97a42a382e53c1d6d5d3df4e8720"
+#define SMARTCAR_BUILD_ID_BYTES 0xd7, 0x8e, 0x97, 0xa4, 0x2a, 0x38, 0x2e, 0x53, 0xc1, 0xd6, 0xd5, 0xd3, 0xdf, 0x4e, 0x87, 0x20
 
 #endif

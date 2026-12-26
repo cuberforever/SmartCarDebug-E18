@@ -2,6 +2,13 @@
 const fs=require("node:fs/promises");
 const path=require("node:path");
 const os=require("node:os");
+// PowerShell escapes a quote by doubling it. POSIX sh must close the
+// single-quoted word, insert an escaped single quote, then open it again.
+function codexCommand(args, platform=process.platform) {
+  const escaped=platform==="win32"?"''":"'\\''";
+  return "codex mcp add smartcar -- "+args.map(value=>"'"+value.replaceAll("'",escaped)+"'").join(" ");
+}
+
 function install(context,host,endpoint,gatewayPython) {
   const vscode=require("vscode"), ui=vscode.window;
   const prefs=context.globalState, storage=context.globalStorageUri.fsPath;
@@ -13,7 +20,7 @@ function install(context,host,endpoint,gatewayPython) {
   const native=!!(vscode.lm?.registerMcpServerDefinitionProvider && vscode.McpStdioServerDefinition);
   const changed=()=>{events.fire();host.changed.fire();};
   const summary=()=>({enabled:enabled(),configured:!!source(),note:!enabled()?"本插件的 MCP 已停用":!source()?
-    "首次使用先配置 SmartCarDebug-E18 目录":(native?"VS Code 按需启动":"请复制 Codex 命令")+" · 在底部变量表勾选 MCP 以允许修改 RAM/Flash"});
+    "首次使用先配置 SmartCarDebug-E18 目录":(native?"VS Code 按需启动":"请复制 Codex 命令")+" · 通过变量表的“AI 授权”管理写入权限"});
   const trust=()=>{if(!vscode.workspace.isTrusted)throw new Error("仅在受信任工作区管理 MCP");};
   const configure=async()=>{
     trust();
@@ -70,11 +77,11 @@ function install(context,host,endpoint,gatewayPython) {
     async mcpCopy(){
       const cfg=await settings();
       if(!cfg)return;
-      const quote=v=>"'"+v.replaceAll("'","''")+"'";
-      await vscode.env.clipboard.writeText("codex mcp add smartcar -- "+[cfg.python,...cfg.args].map(quote).join(" "));
-      await ui.showInformationMessage("已复制 PowerShell 接入命令。运行后新开 Codex 会话。");
+      await vscode.env.clipboard.writeText(codexCommand([cfg.python,...cfg.args]));
+      const shell=process.platform==="win32"?"PowerShell":"终端";
+      await ui.showInformationMessage("已复制 "+shell+" 接入命令。运行后新开 Codex 会话。");
     },
   };
   return {summary,actions};
 }
-module.exports={install};
+module.exports={install,codexCommand};

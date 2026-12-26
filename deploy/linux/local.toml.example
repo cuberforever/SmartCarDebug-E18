@@ -1,0 +1,25 @@
+# Same-board application and gateway. Run both as the same non-root Linux user.
+mode = "edge"
+# Linux owns the control loop and any downstream UART/CAN bus. Only expose
+# registered fields via the private socket. Do not set serial_port here.
+edge_web = "panel" # "off" on boards without a display
+name = "车载调试"
+edge_id = "linux-car-01"
+listen = "127.0.0.1"
+port = 8765
+data_dir = "/var/lib/smartcar-debug"
+local_socket = "/run/smartcar-debug/agent.sock"
+
+# Enable only after the application callback and physical interlocks are ready.
+trigger_enabled = false
+
+# For a paired PC, bind the LAN address above. Include that address and
+# 127.0.0.1 in the certificate SAN if the touchscreen is enabled.
+# tls_cert = "/etc/smartcar-debug/linux-car-01.crt"
+# tls_key = "/etc/smartcar-debug/linux-car-01.key"
+
+[pairing]
+# pc-host = "<64 lowercase hexadecimal characters of the token SHA-256>"
+
+[trigger_actions]
+1 = "发车"

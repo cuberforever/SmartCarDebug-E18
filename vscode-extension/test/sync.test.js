@@ -51,7 +51,7 @@ test("CodeLens, monitor and LOG state follow current scheme groups", async t => 
     StatusBarAlignment:{Right:1},
     workspace:{
       isTrusted:true,
-      workspaceFolders:[{uri:{fsPath:"D:/work/SmartCarDebug-E18"}}],
+      workspaceFolders:[{uri:{fsPath:dir}}],
       getConfiguration:() => ({get:(_, fallback) => fallback}),
       onDidChangeConfiguration:() => dispose(),
       findFiles:async () => [],
@@ -174,7 +174,7 @@ test("CodeLens, monitor and LOG state follow current scheme groups", async t => 
 
   const line = 0;
   const document = {
-    fileName:"D:/work/SmartCarDebug-E18/E18/user/src/main.c",
+    fileName:path.join(dir,"E18","user","src","main.c"),
     lineCount:60,
     lineAt:i => ({text:i === line ? "volatile uint32_t a;" : i === 1 ? 'LOG("x");' : ""}),
   };

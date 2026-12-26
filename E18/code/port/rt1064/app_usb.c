@@ -18,6 +18,9 @@ extern uint8 usb_cdc_com_open_flag;
 
 #define APP_USB_RX_BUFFER_SIZE   (1024U)
 #define APP_USB_SEND_MAX_LENGTH  (511U)
+#if !APP_USB_RX_BUFFER_SIZE || (APP_USB_RX_BUFFER_SIZE & (APP_USB_RX_BUFFER_SIZE - 1U))
+#error "CDC RX ring size must be a power of two"
+#endif
 
 static StaticSemaphore_t s_usb_mutex_buffer;
 static SemaphoreHandle_t s_usb_mutex;
@@ -41,26 +44,35 @@ static int app_usb_send_locked(const uint8_t *data, uint32_t length)
 void usb_cdc_receive_bytes_from_isr(const uint8_t *data, uint32_t length)
 {
     uint32_t head = s_usb_rx_head;
-    uint32_t tail = s_usb_rx_tail;
-    uint32_t index;
+    uint32_t free_bytes = APP_USB_RX_BUFFER_SIZE - (head - s_usb_rx_tail);
+    uint32_t index = head & (APP_USB_RX_BUFFER_SIZE - 1U);
+    uint32_t first = APP_USB_RX_BUFFER_SIZE - index;
     BaseType_t higher_priority_task_woken = pdFALSE;
 
-    if ((data == NULL) || (s_usb_rx_overflow != 0U))
+    if (!data || !length || s_usb_rx_overflow)
     {
         return;
     }
 
-    for (index = 0U; index < length; ++index)
+    if (length > free_bytes)
     {
-        if ((head - tail) >= APP_USB_RX_BUFFER_SIZE)
-        {
-            s_usb_rx_overflow = 1U;
-            break;
-        }
-        s_usb_rx_buffer[head & (APP_USB_RX_BUFFER_SIZE - 1U)] = data[index];
-        ++head;
+        /* A partial transfer cannot be decoded. The task drops the old
+         * prefix and resets the session before this ring is reused. */
+        s_usb_rx_overflow = 1U;
     }
-    s_usb_rx_head = head;
+    else
+    {
+        if (first > length)
+        {
+            first = length;
+        }
+        memcpy(s_usb_rx_buffer + index, data, first);
+        if (length > first)
+        {
+            memcpy(s_usb_rx_buffer, data + first, length - first);
+        }
+        s_usb_rx_head = head + length;
+    }
 
     if (s_usb_rx_task != NULL)
     {
@@ -257,7 +269,7 @@ bool app_usb_recover_rx(bool discard_pending)
 uint32_t app_usb_read(uint8_t *data, uint32_t max_length)
 {
     uint32_t read_length;
-    uint32_t index;
+    uint32_t tail, index, first;
 
     if ((data == NULL) || (max_length == 0U))
     {
@@ -271,16 +283,24 @@ uint32_t app_usb_read(uint8_t *data, uint32_t max_length)
         taskEXIT_CRITICAL();
         return 0U;
     }
-    read_length = s_usb_rx_head - s_usb_rx_tail;
+    tail = s_usb_rx_tail;
+    read_length = s_usb_rx_head - tail;
     if (read_length > max_length)
     {
         read_length = max_length;
     }
-    for (index = 0U; index < read_length; ++index)
+    index = tail & (APP_USB_RX_BUFFER_SIZE - 1U);
+    first = APP_USB_RX_BUFFER_SIZE - index;
+    if (first > read_length)
     {
-        data[index] = s_usb_rx_buffer[(s_usb_rx_tail + index) & (APP_USB_RX_BUFFER_SIZE - 1U)];
+        first = read_length;
     }
-    s_usb_rx_tail += read_length;
+    memcpy(data, s_usb_rx_buffer + index, first);
+    if (read_length > first)
+    {
+        memcpy(data + first, s_usb_rx_buffer, read_length - first);
+    }
+    s_usb_rx_tail = tail + read_length;
     taskEXIT_CRITICAL();
 
     return read_length;

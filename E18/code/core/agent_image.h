@@ -3,6 +3,10 @@
 
 #include "agent.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #if AGENT_ENABLE_IMAGE
 
 typedef enum {AGENT_GRAY8 = 1, AGENT_BINARY_MSB = 2} agent_image_format_t;
@@ -26,5 +30,8 @@ bool Agent_ImagePublish(const agent_image_t *image);
 void Agent_ImageRate(uint8_t fps);
 bool Agent_ImagePoll(void);
 
+#endif
+#ifdef __cplusplus
+}
 #endif
 #endif

@@ -1238,7 +1238,7 @@ class RetentionApiTests(unittest.TestCase):
                                     for event in events))
 
                 health = client.get("/api/v1/health").json()
-                self.assertEqual(len(health["capabilities"]), 16)
+                self.assertEqual(len(health["capabilities"]), 18)
                 self.assertNotIn("retention", health["capabilities"])
                 self.assertEqual(health["capabilities"], [
                     "indexes", "mock" if settings.demo else "serial",
@@ -1246,7 +1246,7 @@ class RetentionApiTests(unittest.TestCase):
                     "schemes", "groups", "demand", "flash_records", "flash_boot_list",
                     "scheme_export", "scheme_import", "reconnect",
                     "vofa_selection", "managed_recover", "log_groups",
-                    "annotations"])
+                    "annotations", "triggers", "annotation_ai"])
 
 
 if __name__ == "__main__":

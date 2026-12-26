@@ -34,7 +34,7 @@ function envelope(snap, client, action, fields={}) {
     if(Number.isInteger(d.edge_revision))body.edge_revision=d.edge_revision;
     else throw failure(409,"缺少 Edge 版本");
   }
-  if(action==="groups_apply"){
+  if(["groups_apply","groups_migrate"].includes(action)){
     const rev=snap.device_schemes?.[d.device_id]?.groups_revision ?? (d.source==="remote"?undefined:snap.groups_revision);
     if(!Number.isInteger(rev))throw failure(409,"缺少设备订阅组版本");
     body.base_groups_revision=rev;
@@ -79,7 +79,7 @@ function status(snap,d,health) {
     managed:d?.managed_state??managed.state,paused:d?.paused??managed.paused,retry:d?.retry_at??managed.retry_at,
     error:d?.last_error||managed.last_error,reason:d?.fallback_reason||d?.degraded_reason||d?.transport_reason,
     index:d?.index_state??d?.index_status??(d?.active_index?"已绑定":"未绑定"),digest:d?.active_index,
-    build:d?.build_id,mode:health?.mode,capabilities:health?.capabilities||[]};
+    build:d?.build_id,mode:health?.mode,web_ui:health?.web_ui,capabilities:health?.capabilities||[]};
 }
 
 async function history(request,id,{route="sessions",session,page=1,keys=[]}={}) {

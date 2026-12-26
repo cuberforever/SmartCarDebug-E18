@@ -5,4 +5,7 @@
 *.md
 test/**
 package_vsix.py
-
+start-host.cmd
+agent-watch.js
+agent-core.js
+python/**

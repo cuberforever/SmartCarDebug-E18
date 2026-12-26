@@ -1,17 +1,23 @@
 # Edge example only: contains no private key, local config, database or recording.
 # Copy it to /etc/smartcar-debug/edge.toml, then replace all placeholders.
 mode = "edge"
+# This project relays one MCU. Use "panel" for a local touchscreen, "off" for a
+# headless relay, or "full" only for the legacy direct debugging workbench.
+edge_web = "off"
 edge_id = "car-01"
 name = "一号车"
 # 127.0.0.1 is only for a local smoke test on the OrangePi.
-# For path B/C set listen to the actual LAN IPv4 address (for example 192.168.1.50);
-# the server certificate SAN must contain that same IP or DNS name.
+# For PC Host access, bind the actual LAN address. A panel also listens on
+# 127.0.0.1 at the same port. Include both addresses in the certificate SAN.
 listen = "127.0.0.1"
 port = 8765
 data_dir = "/var/lib/smartcar-debug"
 # Replace with the stable /dev/serial/by-id/... path that resolves to the E18 CDC port.
 serial_port = "/dev/serial/by-id/REPLACE_WITH_ACTUAL_DEVICE"
 baud = 115200
+# For a real vehicle, also register a firmware handler and implement interlocks.
+# A paired remote client cannot unlock or fire a trigger.
+trigger_enabled = false
 
 # Generate the service private key and CSR on the Edge. The controlled PC keeps the
 # CA private key and signs a server certificate whose SAN matches the actual access
@@ -25,3 +31,16 @@ baud = 115200
 # values are the 64-character lowercase SHA-256 of that client's raw token.
 # pc-host = "<64 lowercase hexadecimal characters>"
 # phone = "<64 lowercase hexadecimal characters>"
+
+[trigger_actions]
+1 = "发车"
+
+# Optional. Omit the entire table for the default E18/RT1064 memory policy.
+# Match these examples to the actual 32-bit ELF and the MCU's allowed RAM.
+# [serial_target]
+# arch = "EM_RISCV"
+# ram = [[0x20000000, 0x20010000]]  # upper bound excluded
+# wake_cdc = false                 # skip the extra RT1064 DTR/RTS sequence
+# Optional firmware pin. Use the exact nonzero ID of the deployed Agent.
+# build_id = "0123456789abcdef0123456789abcdef"
+# Do not also set SMARTCAR_PORT_PROFILE when using [serial_target].

@@ -1,4 +1,5 @@
-#include "agent_port.h"
+#include "agent_memory.h"
+#include "agent_port_rt1064.h"
 #include "app_usb.h"
 #include "FreeRTOS.h"
 #include "task.h"
@@ -15,18 +16,27 @@
 #include "agent_image.h"
 #endif
 
-#define AGENT_USB_SEND_TIMEOUT_MS (10U)
 #define AGENT_USB_SEND_MAX_LENGTH (511U)
-#define CONTROL_BYTES (2048U)
-#define TELEMETRY_BYTES (6144U)
-#define IMAGE_BYTES (16384U)
 #define LINK_HEADER (6U)
 #define CHANNEL_COUNT (2U + AGENT_ENABLE_IMAGE)
+/* One command can emit HELLO ACK + CAPS or one maximum-size control frame.
+ * Reserve full records before consuming the next complete RX frame. */
+#define CONTROL_RESERVE (AGENT_MAX_WIRE_FRAME + LINK_HEADER)
+#if AGENT_RT1064_CONTROL_BYTES < CONTROL_RESERVE || \
+    AGENT_RT1064_TELEMETRY_BYTES < AGENT_WIRE_SIZE(AGENT_SAMPLE_MAX_PAYLOAD) + LINK_HEADER || \
+    (AGENT_ENABLE_IMAGE && AGENT_RT1064_IMAGE_BYTES < AGENT_MAX_WIRE_FRAME + LINK_HEADER)
+#error "Each RT1064 channel must hold at least one maximum-size record"
+#endif
+#if AGENT_MAX_WIRE_FRAME > AGENT_USB_SEND_MAX_LENGTH
+#error "A v2 frame must fit the RT1064 USB send buffer"
+#endif
+/* The reference port advertises a 1 ms minimum and treats ticks as ms. */
+typedef char agent_requires_1khz_tick[(configTICK_RATE_HZ == 1000U) ? 1 : -1];
 
-static uint8_t control_storage[CONTROL_BYTES + 1U];
-static uint8_t telemetry_storage[TELEMETRY_BYTES + 1U];
+static uint8_t control_storage[AGENT_RT1064_CONTROL_BYTES + 1U];
+static uint8_t telemetry_storage[AGENT_RT1064_TELEMETRY_BYTES + 1U];
 #if AGENT_ENABLE_IMAGE
-static uint8_t image_storage[IMAGE_BYTES + 1U];
+static uint8_t image_storage[AGENT_RT1064_IMAGE_BYTES + 1U];
 #endif
 static StaticStreamBuffer_t stream_storage[CHANNEL_COUNT];
 static StreamBufferHandle_t stream[CHANNEL_COUNT];
@@ -38,11 +48,9 @@ static volatile agent_tx_stats_t stats;
 const uint8_t smartcar_build_id[16] = {SMARTCAR_BUILD_ID_BYTES};
 
 #if AGENT_ENABLE_LOG
-#define LOG_ALARM_SLOTS 4U
-#define LOG_ORDINARY_SLOTS 12U
 static StaticQueue_t log_queue_storage[2];
-static uint8_t log_ordinary[LOG_ORDINARY_SLOTS * sizeof(agent_log_record_t)];
-static uint8_t log_alarm[LOG_ALARM_SLOTS * sizeof(agent_log_record_t)];
+static uint8_t log_ordinary[AGENT_RT1064_LOG_ORDINARY_SLOTS * sizeof(agent_log_record_t)];
+static uint8_t log_alarm[AGENT_RT1064_LOG_ALARM_SLOTS * sizeof(agent_log_record_t)];
 static QueueHandle_t log_queue[2];
 static uint32_t clock_last;
 static uint64_t clock_cycles;
@@ -175,16 +183,10 @@ static void image_task(void *unused)
 }
 #endif
 
-typedef struct
-{
-    uint32_t start;
-    uint32_t end;
-} agent_memory_range_t;
-
 static const agent_memory_range_t s_memory_ranges[] =
 {
-    { 0x20000000U, 0x20070000U },
-    { 0x20200000U, 0x20280000U }
+    { 0x20000000U, 0x20070000U, true },
+    { 0x20200000U, 0x20280000U, true }
 };
 
 static uint32_t get_epoch(const uint8_t *record)
@@ -204,7 +206,11 @@ static size_t take_stream(unsigned channel, uint8_t *output, uint32_t *record_ep
     }
     length = (size_t)header[0] | ((size_t)header[1] << 8U);
     *record_epoch = get_epoch(header);
-    configASSERT(length > 0U && length <= AGENT_USB_SEND_MAX_LENGTH);
+    if (!length || length > AGENT_MAX_WIRE_FRAME)
+    {
+        configASSERT(0);
+        return 0U;
+    }
     if (xStreamBufferReceive(stream[channel], output, length, 0) != length)
     {
         configASSERT(0);
@@ -215,7 +221,7 @@ static size_t take_stream(unsigned channel, uint8_t *output, uint32_t *record_ep
 
 static void tx_task(void *unused)
 {
-    static uint8_t pending[AGENT_USB_SEND_MAX_LENGTH];
+    static uint8_t pending[AGENT_MAX_WIRE_FRAME];
     static uint8_t packet[AGENT_USB_SEND_MAX_LENGTH];
     size_t pending_length = 0U;
     uint32_t pending_epoch = 0U;
@@ -302,7 +308,7 @@ static void tx_task(void *unused)
         }
         else if (active_epoch == epoch)
         {
-            if (app_usb_send_timeout(packet, (uint32_t)used, AGENT_USB_SEND_TIMEOUT_MS) != 0)
+            if (app_usb_send_timeout(packet, (uint32_t)used, AGENT_RT1064_TX_TIMEOUT_MS) != 0)
             {
                 ++stats.timeouts;
                 taskENTER_CRITICAL();
@@ -322,7 +328,87 @@ static void tx_task(void *unused)
     }
 }
 
-static bool start_workers(void)
+/* RX can be preempted by the sample task. Drain USB in short chunks, checking
+ * control queue headroom once per frame. Preserve a partially consumed chunk
+ * under backpressure, and discard it on link reset or RX overflow. */
+typedef struct
+{
+    uint8_t bytes[64];
+    size_t offset, count;
+} agent_rx_chunk_t;
+
+static void receive_commands(agent_rx_chunk_t *chunk)
+{
+    bool reset = !Agent_RT1064_CheckLink();
+    if (app_usb_recover_rx(reset))
+    {
+        Agent_RT1064_RxOverflow();
+        reset = true;
+    }
+    if (reset)
+    {
+        chunk->offset = chunk->count = 0U;
+        Agent_Init();
+    }
+    Agent_Process(xTaskGetTickCount());
+    while (Agent_RT1064_CanReceive())
+    {
+        const uint8_t *start, *end;
+        size_t part;
+        if (chunk->offset == chunk->count)
+        {
+            chunk->offset = 0U;
+            chunk->count = app_usb_read(chunk->bytes, sizeof(chunk->bytes));
+            if (!chunk->count)
+            {
+                break;
+            }
+        }
+        start = chunk->bytes + chunk->offset;
+        part = chunk->count - chunk->offset;
+        end = memchr(start, 0, part);
+        if (end)
+        {
+            part = (size_t)(end - start) + 1U;
+        }
+        Agent_RxBytes(start, part);
+        chunk->offset += part;
+    }
+}
+
+static void command_task(void *unused)
+{
+    agent_rx_chunk_t chunk = {0};
+    (void)unused;
+    app_usb_set_rx_task(xTaskGetCurrentTaskHandle());
+    for (;;)
+    {
+        app_usb_wait_event(1U);
+        receive_commands(&chunk);
+    }
+}
+
+bool Agent_RT1064_Start(void)
+{
+    Agent_Init();
+#if AGENT_ENABLE_PARAM_FLASH
+    Agent_RestoreParameters();
+#endif
+    return app_usb_init() == 0 && Agent_RT1064_Init() &&
+           xTaskCreate(command_task, "usb", AGENT_RT1064_RX_STACK_WORDS, NULL, 4U, NULL) == pdPASS;
+}
+
+bool Agent_PortStart(void)
+{
+    return Agent_RT1064_Start();
+}
+
+void Agent_PortRunOnce(void)
+{
+    /* FreeRTOS owns the RX, TX and sampling tasks. */
+}
+
+bool Agent_RT1064_Init(void)
 {
     stream[0] = xStreamBufferCreateStatic(sizeof(control_storage), 1, control_storage, &stream_storage[0]);
     stream[1] = xStreamBufferCreateStatic(sizeof(telemetry_storage), 1, telemetry_storage, &stream_storage[1]);
@@ -334,8 +420,10 @@ static bool start_workers(void)
     DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
 #if AGENT_ENABLE_LOG
     clock_last = DWT->CYCCNT;
-    log_queue[0] = xQueueCreateStatic(LOG_ORDINARY_SLOTS, sizeof(agent_log_record_t), log_ordinary, &log_queue_storage[0]);
-    log_queue[1] = xQueueCreateStatic(LOG_ALARM_SLOTS, sizeof(agent_log_record_t), log_alarm, &log_queue_storage[1]);
+    log_queue[0] = xQueueCreateStatic(AGENT_RT1064_LOG_ORDINARY_SLOTS, sizeof(agent_log_record_t),
+                                      log_ordinary, &log_queue_storage[0]);
+    log_queue[1] = xQueueCreateStatic(AGENT_RT1064_LOG_ALARM_SLOTS, sizeof(agent_log_record_t),
+                                      log_alarm, &log_queue_storage[1]);
     if (!log_queue[0] || !log_queue[1])
     {
         return false;
@@ -375,12 +463,12 @@ void Agent_PortUnlock(void)
     taskEXIT_CRITICAL();
 }
 
-static bool can_receive(void)
+bool Agent_RT1064_CanReceive(void)
 {
-    return xStreamBufferSpacesAvailable(stream[AGENT_CONTROL]) >= AGENT_USB_SEND_MAX_LENGTH + 2U * LINK_HEADER + 16U;
+    return xStreamBufferSpacesAvailable(stream[AGENT_CONTROL]) >= CONTROL_RESERVE;
 }
 
-static bool check_link(void)
+bool Agent_RT1064_CheckLink(void)
 {
     uint32_t active_epoch = epoch;
     if (active_epoch == command_epoch)
@@ -392,7 +480,7 @@ static bool check_link(void)
     return false;
 }
 
-static void rx_overflow(void)
+void Agent_RT1064_RxOverflow(void)
 {
     taskENTER_CRITICAL();
     command_epoch = ++epoch;
@@ -400,24 +488,32 @@ static void rx_overflow(void)
     taskEXIT_CRITICAL();
 }
 
+agent_tx_stats_t Agent_RT1064_TxStats(void)
+{
+    agent_tx_stats_t snapshot;
+    taskENTER_CRITICAL();
+    snapshot = stats;
+    taskEXIT_CRITICAL();
+    return snapshot;
+}
+
 #if AGENT_ENABLE_STATS
 void Agent_PortStats(agent_tx_stats_t *result)
 {
-    taskENTER_CRITICAL();
-    *result = stats;
-    taskEXIT_CRITICAL();
+    *result = Agent_RT1064_TxStats();
 }
 #endif
 
 int Agent_PortSubmit(agent_channel_t channel, const uint8_t *data, size_t length)
 {
-    uint8_t record[AGENT_USB_SEND_MAX_LENGTH + LINK_HEADER];
+    uint8_t record[AGENT_MAX_WIRE_FRAME + LINK_HEADER];
     size_t available;
     size_t size = length + LINK_HEADER;
     size_t used;
     uint32_t active_epoch = epoch;
-    static const size_t capacity[] = {CONTROL_BYTES, TELEMETRY_BYTES, IMAGE_BYTES};
-    if ((unsigned)channel >= CHANNEL_COUNT || !data || !length || length > AGENT_USB_SEND_MAX_LENGTH)
+    static const size_t capacity[] = {AGENT_RT1064_CONTROL_BYTES, AGENT_RT1064_TELEMETRY_BYTES,
+                                      AGENT_RT1064_IMAGE_BYTES};
+    if ((unsigned)channel >= CHANNEL_COUNT || !data || !length || length > AGENT_MAX_WIRE_FRAME)
     {
         return -1;
     }
@@ -448,116 +544,16 @@ int Agent_PortSubmit(agent_channel_t channel, const uint8_t *data, size_t length
 
 bool Agent_PortMemoryAllowed(uint32_t address, uint8_t length, bool write)
 {
-    size_t index;
-
-    (void)write;
-    if (length == 0U)
-    {
-        return false;
-    }
-
-    for (index = 0U; index < (sizeof(s_memory_ranges) / sizeof(s_memory_ranges[0])); ++index)
-    {
-        if ((address >= s_memory_ranges[index].start) &&
-            (address < s_memory_ranges[index].end) &&
-            ((uint32_t)length <= (s_memory_ranges[index].end - address)))
-        {
-            return true;
-        }
-    }
-    return false;
+    return Agent_MemoryAllowed(s_memory_ranges, sizeof(s_memory_ranges) / sizeof(s_memory_ranges[0]),
+                               address, length, write);
 }
 
 void Agent_PortRead(uint32_t address, uint8_t *data, uint8_t length)
 {
-    switch (length)
-    {
-        case 1U:
-            data[0] = *(volatile const uint8_t *)(uintptr_t)address;
-            break;
-        case 2U:
-        {
-            uint16_t value = *(volatile const uint16_t *)(uintptr_t)address;
-            memcpy(data, &value, sizeof(value));
-            break;
-        }
-        case 4U:
-        {
-            uint32_t value = *(volatile const uint32_t *)(uintptr_t)address;
-            memcpy(data, &value, sizeof(value));
-            break;
-        }
-        default:
-            break;
-    }
+    Agent_MemoryRead(address, data, length);
 }
 
 void Agent_PortWrite(uint32_t address, const uint8_t *data, uint8_t length)
 {
-    switch (length)
-    {
-        case 1U:
-            *(volatile uint8_t *)(uintptr_t)address = data[0];
-            break;
-        case 2U:
-        {
-            uint16_t value;
-            memcpy(&value, data, sizeof(value));
-            *(volatile uint16_t *)(uintptr_t)address = value;
-            break;
-        }
-        case 4U:
-        {
-            uint32_t value;
-            memcpy(&value, data, sizeof(value));
-            *(volatile uint32_t *)(uintptr_t)address = value;
-            break;
-        }
-        default:
-            break;
-    }
-}
-
-
-static void usb_task(void *param)
-{
-    uint8_t byte;
-    (void)param;
-
-    app_usb_set_rx_task(xTaskGetCurrentTaskHandle());
-    for (;;)
-    {
-        bool reset;
-        app_usb_wait_event(1U);
-        reset = !check_link();
-        if (app_usb_recover_rx(reset))
-        {
-            rx_overflow();
-            reset = true;
-        }
-        if (reset)
-        {
-            Agent_Init();
-        }
-        Agent_Process(xTaskGetTickCount());
-        while (can_receive() && app_usb_read(&byte, 1U) == 1U)
-        {
-            Agent_RxBytes(&byte, 1U);
-        }
-    }
-}
-
-bool Agent_PortStart(void)
-{
-    Agent_Init();
-#if AGENT_ENABLE_PARAM_FLASH
-    Agent_RestoreParameters();
-#endif
-    return app_usb_init() == 0 && start_workers() &&
-           xTaskCreate(usb_task, "usb", 4096U, NULL, 4U, NULL) == pdPASS;
-}
-
-void Agent_PortRunOnce(void)
-{
-    /* RX, TX and sampling are scheduled by FreeRTOS. */
+    Agent_MemoryWrite(address, data, length);
 }

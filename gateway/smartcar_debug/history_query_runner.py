@@ -3,7 +3,7 @@
 The History query functions (``query_samples`` / ``stats`` / ...) parse MCAP
 segments synchronously and can take a long time or allocate a lot of memory.
 Calling them directly from an ``async`` route blocks the Edge event loop.
-This module is a small, standalone prototype that moves such calls onto a
+The gateway history routes use this module to move such calls onto a
 bounded worker pool and adds optional query budgets:
 
 * at most ``max_workers`` query functions run concurrently (default 2,
@@ -47,9 +47,8 @@ Important limits (see ``docs/History查询隔离.md`` for the long version):
   whole segment before filtering.  Hard in-parse bounds need a cooperative
   budget inside ``history.py`` (out of scope here; history.py is unchanged).
 
-Only the Python standard library is used.  This prototype is not imported
-by ``app.py`` / ``history.py`` / the front end / MCP; wiring is left to the
-lead (suggested diff in the design doc).
+Only the Python standard library is used. The gateway route adapter owns
+per-worker SQLite cleanup and translates admission failures to HTTP 503.
 """
 
 from __future__ import annotations

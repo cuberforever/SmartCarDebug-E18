@@ -3,19 +3,16 @@ const { readFile } = require("node:fs/promises");
 const { createSocket } = require("node:dgram");
 
 function requireLogFirmware(view) {
-  if (!view.online) throw new Error("设备已离线。请先在网关 Watch 中连接设备。");
-  if (!view.supported) throw new Error("当前固件未启用 LOG。请将 E18.csolution.yml 的 AGENT_ENABLE_LOG 设为 1，重新编译并烧录。");
+  if (!view.online) throw new Error("设备已离线。请先在 SmartCar 中连接设备。");
+  if (!view.supported) throw new Error("当前固件未启用 LOG。请检查固件的 AGENT_ENABLE_LOG 设置及日志移植接口。");
 }
 
 function requireCatalog(view) {
   requireLogFirmware(view);
-  if (!view.sites.length) throw new Error("尚未导入当前固件的日志目录。请用「网关: 导入日志目录」选择与当前 AXF 配套的 JSON。");
+  if (!view.sites.length) throw new Error("尚未导入当前固件的日志目录。请用「SmartCar: 导入日志目录」选择与当前 AXF 配套的 JSON。");
 }
 
-function logPath(value) {
-  const normalized = value.replace(/\\/g, "/").replace(/^\.\//, "");
-  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
-}
+const {sourcePath: logPath, matchesSource} = require("./source-paths");
 
 // Bind a directory to both the running firmware and the exact selected AXF.
 async function matchingCatalog(files,build,artifact) {
@@ -57,8 +54,21 @@ function installLogs(context, ready, request, clientId, bridge = {}) {
   async function current() {
     await ready();
     const workspace = await request("workspace");
-    if (!workspace.selected) throw new Error("请先在网关 Watch 中选择设备。");
+    if (!workspace.selected) throw new Error("请先在 SmartCar 中选择设备。");
     return read(workspace.selected);
+  }
+
+  async function confirmCatalog(previous) {
+    // The QuickPick can outlive the selected device. Site IDs are local to a
+    // catalog and may also exist on a completely different car or firmware.
+    const fresh=await current();
+    if (fresh.device_id!==previous.device_id || fresh.session_id!==previous.session_id ||
+        fresh.build_id!==previous.build_id) throw new Error("日志设备或会话已切换，请重新选择。");
+    requireLogFirmware(fresh);
+    const signature=view=>JSON.stringify(view.sites.map(site=>
+      [site.id,site.key,site.source,site.line,site.format]));
+    if (signature(fresh)!==signature(previous)) throw new Error("日志目录已更新，请重新选择。");
+    return fresh;
   }
 
   function stopTimer() {
@@ -82,6 +92,7 @@ function installLogs(context, ready, request, clientId, bridge = {}) {
     deviceId = view.device_id;
     notice = renewNotice = "";
     stopTimer();
+    lastRenew=0;
     seen.clear();
     output.clear();
     if (reveal) output.show(true);
@@ -127,9 +138,11 @@ function installLogs(context, ready, request, clientId, bridge = {}) {
         if (latest.temporary.length && Date.now() - lastRenew > 5000) {
           try {
             await update(latest, "renew");
+            if (epoch !== generation) return;
             lastRenew = Date.now();
             renewNotice = "";
           } catch (error) {
+            if (epoch !== generation) return;
             const text = `日志续约失败：${error.message}（自动重试中）`;
             if (renewNotice !== text) {
               renewNotice = text;
@@ -184,7 +197,8 @@ function installLogs(context, ready, request, clientId, bridge = {}) {
     if (!files?.length) return;
     const content = await readFile(files[0].fsPath);
     if (content.length > 1024 * 1024) throw new Error("日志目录超过 1 MiB");
-    const imported = await update(view, "import", {index: JSON.parse(content.toString("utf8").replace(/^\uFEFF/, ""))});
+    const index=JSON.parse(content.toString("utf8").replace(/^\uFEFF/, ""));
+    const imported = await update(await confirmCatalog(view), "import", {index});
     vscode.window.showInformationMessage(`已导入 ${imported.sites.length} 个 LOG 调用点。`);
     return imported;
   }
@@ -211,10 +225,14 @@ function installLogs(context, ready, request, clientId, bridge = {}) {
     const options = view.sites.map(site => ({ label: `${site.source}:${site.line}`, description: site.format,
       id: site.id, picked: active.has(site.id) }));
     const chosen = await vscode.window.showQuickPick(options, { canPickMany: true,
-      placeHolder: "选择临时监听的日志调用点，reset 后清除；分组请在监看面板中单独设置" });
+      placeHolder: "选择临时监听的日志调用点，设备复位后清除。可在监听面板中管理分组。" });
     if (!chosen) return;
-    const rules = view.temporary_rules || {};
-    const updated = await update(view, "select", {
+    const fresh=await confirmCatalog(view);
+    if (fresh.temporary.length !== active.size || fresh.temporary.some(id=>!active.has(id))) {
+      throw new Error("临时日志监听已更新，请重新选择。");
+    }
+    const rules = fresh.temporary_rules || {};
+    const updated = await update(fresh, "select", {
       sites: chosen.map((item) => item.id).sort((a, b) => a - b),
       period_ms: rules.period_ms ?? 100, alarm: rules.alarm ?? false,
     });
@@ -231,7 +249,7 @@ function installLogs(context, ready, request, clientId, bridge = {}) {
     requireCatalog(view);
     const fileSites = view.sites.filter((site) => {
       const source = logPath(site.source);
-      return file === source || file.endsWith(`/${source}`);
+      return matchesSource(file, source);
     });
     if (!fileSites.length) throw new Error("当前固件的日志目录中没有这个文件的调用点。请检查打开的源码是否与烧录时一致。");
     const matches = fileSites.filter((site) => site.line === line);
@@ -240,16 +258,17 @@ function installLogs(context, ready, request, clientId, bridge = {}) {
       {placeHolder: "选择当前文件中已编译的 LOG 调用点", matchOnDescription: true},
     ))?.site;
     if (!site) return;
-    const listening = view.temporary.includes(site.id);
+    const fresh=await confirmCatalog(view);
+    const listening = fresh.temporary.includes(site.id);
     if (bridge.toggleLog) {
-      await bridge.toggleLog(site.id, !listening);
+      await bridge.toggleLog(site.id, !listening, fresh);
       if (!listening) output.show(true);
       return;
     }
-    const ids = new Set(view.temporary || []);
+    const ids = new Set(fresh.temporary || []);
     if (listening) ids.delete(site.id); else ids.add(site.id);
-    const rules = view.temporary_rules || {};
-    const updated = await update(view, "select", {sites: [...ids].sort((a, b) => a - b),
+    const rules = fresh.temporary_rules || {};
+    const updated = await update(fresh, "select", {sites: [...ids].sort((a, b) => a - b),
       period_ms: rules.period_ms ?? 100, alarm: rules.alarm ?? false});
     if (!listening) await show(updated);
   });
@@ -301,12 +320,14 @@ function installLogs(context, ready, request, clientId, bridge = {}) {
       detach();
       output.appendLine("设备已切换，日志输出已暂停。");
     },
-    async toggle(view, id, enabled) {
+    async toggle(view, id, persistent, enabled) {
       requireCatalog(view);
-      const previous = view.temporary_rules || {};
+      const scheme = persistent ? view.active_scheme : undefined;
+      if (persistent && !scheme) throw new Error("请先选定要保存的方案");
+      const previous = (persistent ? view.schemes[scheme] : view.temporary_rules) || {};
       const ids = new Set(previous.sites || []);
       if (enabled) ids.add(id); else ids.delete(id);
-      const result = await update(view, "select", {sites:[...ids],
+      const result = await update(view, "select", {persistent,scheme,sites:[...ids],
         period_ms:previous.period_ms ?? 100,alarm:previous.alarm ?? false});
       if (enabled && session !== result.session_id) await show(result);
       return result;

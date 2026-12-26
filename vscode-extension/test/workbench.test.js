@@ -2,7 +2,8 @@
 const test=require("node:test");
 const assert=require("node:assert/strict");
 const vm=require("node:vm");
-const script=require("node:fs").readFileSync(require.resolve("../ui/workbench.js"),"utf8");
+const script=["controls","workbench"].map(file=>
+  require("node:fs").readFileSync(require.resolve("../ui/"+file+".js"),"utf8")).join("\n");
 
 function render(full=true){
   class Element {
@@ -12,9 +13,15 @@ function render(full=true){
     replaceChildren(...children){this.children=children;}
     setAttribute(k,v){this[k]=v;}
     querySelectorAll(){return [];}
-    querySelector(){return null;}
+    querySelector(selector){
+      if(selector.startsWith("."))return this.all().find(e=>e.className?.split(" ").includes(selector.slice(1)))||null;
+      return this.all().find(e=>e.id===selector.slice(1))||null;
+    }
+    scrollTo(x,y){this.scrollLeft=x;this.scrollTop=y;}
     focus(){}
+    click(){this.onclick();}
     select(){}
+    reportValidity(){return true;}
     getContext(){return {beginPath(){},moveTo(){},lineTo(){},fillRect(){},stroke(){}};}
     all(){return [this,...this.children.flatMap(c=>c.all())];}
   }
@@ -36,14 +43,14 @@ function render(full=true){
 
 function state(){
   return {scope:"one",online:true,device:"test",revision:4,edge:6,groupsRevision:9,
-    plans:["A"],active:"A",server:true,bound:true,canRecord:true,rec:{active:false},
+    plans:["A"],active:"A",server:true,legacyGroups:[],bound:true,canRecord:true,rec:{active:false},
     groups:[{name:"速度",id:"temp",variables:{a:25},log_sites:["123:1"],enabled:true}],
     rows:[{key:"a",name:"kp",temporary:20,writable:true,groups:[{id:"temp",ms:25}],value:2}],
     status:{source:"remote",label:"在线",capabilities:[]},waveKeys:[],vofa:{},localWave:false,
     historyAvailable:true,sites:[{id:5,key:"123:1",file:"main.c",line:1,grouped:true,listening:true,temp:false,saved:false,
       groups:[{id:"temp",name:"速度",enabled:true}],name:"test"}],
     groupSites:[5],rules:[[123,1,5,50,true]],logGroups:[{name:"速度",state:"partial",missing_sites:["123:2"]}],
-    merged:{count:1,limit:48,sites:{5:{period_ms:50,sources:[{kind:"temporary"},{kind:"group",name:"速度"}]}}},
+    merged:{count:1,limit:48,sites:{5:{period_ms:50,sources:[{kind:"legacy"},{kind:"group",name:"速度"}]}}},
     ledger:{supported:true,records:[{name:"p",value:20,current_value:12,state:"last_confirmed"}]},
     demand:{variables:{a:{name:"kp",requested_period_ms:25,effective_period_ms:30,consumers:[{kind:"group",name:"速度",period_ms:25}]}}}};
 }
@@ -51,7 +58,7 @@ function state(){
 test("Webview · plan editor pins revisions, displays LOG sources, and Flash",()=>{
   const ui=render(),s=state();
   ui.fire({state:s});
-  assert.match(ui.text(),/手动、速度/);
+  assert.match(ui.text(),/旧持久、速度/);
   assert.match(ui.text(),/已下发 50 ms/);
   assert.match(ui.text(),/缺站点 123:2/);
   assert.match(ui.text(),/保存值 20 · 当前 12/);
@@ -87,7 +94,7 @@ test("Webview · plan editor pins revisions, displays LOG sources, and Flash",()
 
 
 test("MCU report must match the active device, session, index and build",()=>{
-  const {bootList}=require("../../gateway/smartcar_debug/web/watch-plans.js");
+  const {bootList}=require("../watch-model");
   const d={online:true,device_id:"d",session_id:"s",active_index:"i",build_id:"b"};
   const e={var_key:"a",address:4,size:2,raw_hex:"ef00"};
   const b={source:"mcu",device_id:"d",session_id:"s",index_digest:"i",build_id:"b",complete:true,entries:[e]};
@@ -121,9 +128,14 @@ test("Webview · sidebar plan list, save target, Flash watch and MCP entries",()
   const ui=render(false);
   ui.fire({state:s});
   assert.match(ui.text(),/变量监听.*监听方案.*AI \/ MCP/);
-  ui.button("› 副本").onclick();
+  assert.equal(ui.button("副本")["aria-expanded"],"false");
+  ui.button("副本").onclick();
+  assert.equal(ui.button("副本")["aria-expanded"],"true");
   assert.match(ui.text(),/speed.*控制/);
   const checkbox=ui.all().find(n=>n["aria-label"]==="手动追加 副本");
+  assert.match(ui.text(),/临时监听其他方案的变量/);
+  assert.match(checkbox["aria-description"],/空格/);
+  assert.equal(checkbox["aria-keyshortcuts"],"Space");
   checkbox.checked=true;checkbox.onchange();
   assert.equal(ui.messages.at(-1).action,"togglePlan");
   ui.fire({done:true});
@@ -133,11 +145,11 @@ test("Webview · sidebar plan list, save target, Flash watch and MCP entries",()
   const last=table.messages.at(-1);
   assert.deepEqual([last.action,last.key],["membership","a"]);
   ui.fire({done:true});
-  ui.button("›  Flash 保存记录").onclick();
+  ui.button("Flash 保存记录").onclick();
   ui.button("手动监看").onclick();
   assert.equal(ui.messages.at(-1).action,"flashWatch");
   ui.fire({done:true});
-  ui.button("›  AI / MCP").onclick();
+  ui.button("AI / MCP").onclick();
   assert(!ui.button("生成 RAM 授权"));
   assert(!ui.button("写入"));
   ui.button("网页工作台").onclick();
@@ -254,4 +266,242 @@ test("Side inline watch and bottom group checkboxes are available without manage
   const c=table.all().find(n=>n["aria-label"]==="开启变量组 速度");
   c.checked=true;c.onchange();
   assert.equal(table.messages.at(-1).action,"groupSettings");
+});
+
+test("Monitor · keep scroll on refresh, reset on LOG switch and support keyboard tabs",()=>{
+  const ui=render("monitor"),s=state();
+  ui.fire({state:s});
+  const pane=()=>ui.all().find(n=>n.role==="tabpanel");
+  pane().scrollTo(0,72);
+  ui.fire({state:{...s,device:"replacement label"}});
+  assert.equal(pane().scrollTop,72);
+  ui.button("LOG 监听 (1)").onclick();
+  assert.equal(pane()["aria-labelledby"],"monitor-logs");
+  assert.notEqual(pane().scrollTop,72);
+  assert(!ui.all().some(n=>n.className==="watch-grid"));
+  ui.button("LOG 监听 (1)").onkeydown({key:"ArrowLeft",preventDefault(){}});
+  assert.equal(pane()["aria-labelledby"],"monitor-watch");
+  assert.equal(ui.button("变量监听 (1)")["aria-selected"],"true");
+});
+
+test("touch controls are capability-gated and only request navigation",()=>{
+  const ui=render(false),s=state();
+  ui.fire({state:s});
+  assert(!ui.button("触屏控制"));
+  ui.fire({state:{...s,status:{...s.status,capabilities:["triggers"]}}});
+  ui.button("触屏控制").click();
+  assert.equal(ui.messages.at(-1).action,"openDrive");
+  assert(!ui.messages.some(m=>m.action==="trigger"||m.action==="write"));
+});
+
+test("registered Linux connections hide MCU binding and Flash, but keep variable and LOG actions",()=>{
+  const ui=render(false),s=state();
+  s.registered=true;s.transportLabel="远程车端 · Linux 程序";
+  ui.fire({state:s});
+  assert.match(ui.text(),/程序已注册变量/);
+  assert(!ui.button("手动导入")&&!ui.button("绑定索引")&&!ui.button("Flash 保存记录"));
+  assert(!ui.button("导入最新产物")&&!ui.text().includes("编译后 ·"));
+  assert(ui.button("离线查看 ELF"));
+  assert(!ui.button("＋ 变量").disabled);
+  assert(!ui.button("＋ 日志").disabled);
+});
+
+test("离线侧栏提供工作区最新产物、手动选择与纯离线查看，分别路由到既有命令",()=>{
+  for (const [title,action] of [["导入最新产物","importLatest"],["手动导入","import"],
+    ["离线查看 ELF","inspectArtifact"],["编译后 · 提示导入","configureBuildImport"]]) {
+    const ui=render(false);
+    const s={...state(),device:"",connected:false,online:false,bound:false,status:{},rows:[],groups:[],sites:[]};
+    ui.fire({state:s});
+    assert(!ui.button("绑定索引"));
+    assert(!ui.all().some(n=>n.tag==="details" && n.all().includes(ui.button(title))));
+    ui.button(title).click();
+    assert.equal(ui.messages.at(-1).action,action);
+    assert.equal(ui.messages.at(-1).scope,s.scope);
+    assert.equal(ui.messages.at(-1).path,undefined);
+  }
+});
+
+test("MCU 主操作显示编译导入模式，已绑定后收起手动导入和绑定入口",()=>{
+  const ui=render(false),s={...state(),bound:false,importAfterBuild:"auto"};
+  ui.fire({state:s});
+  assert.equal(ui.button("导入最新产物").className,"primary");
+  assert(ui.button("编译后 · 自动导入电脑"));
+  assert(ui.button("绑定索引"));
+  assert(ui.all().find(n=>n.className==="index-needed").all().includes(ui.button("手动导入")));
+  ui.fire({state:{...s,bound:true,importAfterBuild:"off"}});
+  const details = ui.all().find(n=>n.className==="metadata");
+  assert(details.all().includes(ui.button("手动导入")));
+  assert(details.all().includes(ui.button("绑定索引")));
+  assert(!details.all().includes(ui.button("导入最新产物")));
+  assert(ui.button("编译后 · 已关闭"));
+  ui.button("导入最新产物").click();
+  assert.equal(ui.messages.at(-1).action,"importLatest","关闭检测后仍可按需导入");
+});
+
+test("最近导入状态在未绑定时显示纯文本，切换已绑定 MCU 或 Linux 后隐藏",()=>{
+  const ui=render(false),s={...state(),bound:false};
+  const summary=()=>ui.all().find(n=>n.className==="hint build-import-status");
+  ui.fire({state:{...s,device:"",online:false,buildImportSummary:""}});
+  assert(!summary());
+  const waiting="电脑已导入 <img>.axf · fe690ee5，等待匹配的 MCU";
+  ui.fire({state:{...s,device:"",online:false,buildImportSummary:waiting}});
+  assert.equal(summary().textContent,waiting);
+  assert.equal(summary().all().length,1);
+  const matched={...s,buildImportSummary:"E18.axf · fe690ee5，已匹配，可绑定"};
+  ui.fire({state:matched});
+  assert.equal(summary().textContent,matched.buildImportSummary);
+  assert(!ui.text().includes("导入当前固件"));
+  ui.fire({state:{...matched,bound:true}});
+  assert(!summary());
+  ui.fire({state:{...matched,registered:true}});
+  assert(!summary());
+  ui.fire({state:s});
+  assert(!summary());
+  assert(ui.text().includes("导入当前固件"));
+});
+
+test("未受信工作区禁用产物检测与配置，文件选择和离线查看仍可用",()=>{
+  const ui=render(false);
+  ui.fire({state:{...state(),trusted:false,bound:false}});
+  const count=ui.messages.length;
+  for (const label of ["导入最新产物","编译后 · 提示导入"]) {
+    assert(ui.button(label).disabled);
+    assert.match(ui.button(label).title,/信任工作区/);
+    ui.button(label).click();
+  }
+  assert.equal(ui.messages.length,count);
+  assert(!ui.button("手动导入").disabled);
+  assert(!ui.button("离线查看 ELF").disabled);
+});
+
+test("editing periods keeps the initial revision, validates immediately, and clears on session change",()=>{
+  const ui=render("monitor"),s=state();
+  ui.fire({state:s});
+  const field=name=>ui.all().find(node=>node["aria-label"]===name);
+  const period=field("采样周期");
+  period.value="17";period.oninput();
+  ui.fire({state:{...s,groupsRevision:21,revision:9}});
+  ui.button("应用").click();
+  assert.deepEqual([ui.messages.at(-1).period,ui.messages.at(-1).revision,ui.messages.at(-1).groupsRevision],[17,4,9]);
+  ui.fire({done:true});
+  ui.button("LOG 监听 (1)").click();
+  const log=field("日志组周期");
+  log.value="0";log.oninput();
+  assert(ui.button("应用本组设置").disabled);
+  log.value="700";log.oninput();
+  assert(!ui.button("应用本组设置").disabled);
+  ui.fire({state:{...s,scope:"new-session"}});
+  assert.equal(String(field("日志组周期").value),"100");
+});
+
+test("a hidden group form opens when creating a new group and a folded plan list opens for creation",()=>{
+  const full=render(),side=render(false);
+  full.fire({state:state()});side.fire({state:state()});
+  full.button("新建分组").click();
+  assert(full.all().some(node=>node["aria-label"]==="分组名"));
+  side.button("监听方案").click();
+  side.button("新建").click();
+  assert(side.all().some(node=>node["aria-label"]==="新方案名称"));
+});
+
+test("local variable filter preserves subscriptions and matches annotated names, tags and groups",()=>{
+  const ui=render("monitor"),s=state();
+  s.rows[0].annotation={display_name:"左轮速度",tags:["里程"]};
+  ui.fire({state:s});
+  const filter=ui.all().find(n=>n.type==="search");
+  const row=ui.all().find(n=>n.dataset.key==="a");
+  filter.value="里程 速度";filter.oninput();
+  assert.equal(row.hidden,false);
+  filter.value="不存在";filter.oninput();
+  assert.equal(row.hidden,true);
+  filter.onkeydown({key:"Escape",preventDefault(){}});
+  assert.equal(row.hidden,false);
+  assert.deepEqual(ui.messages.map(m=>m.action),["ready"]);
+});
+
+test("the Write version remains pinned through additional keystrokes and a live update",()=>{
+  const ui=render("monitor"),s=state();
+  s.rows[0].version=7;
+  ui.fire({state:s});
+  const input=ui.all().find(x=>x["aria-label"]==="写入 kp");
+  input.value="1";input.oninput();
+  ui.fire({state:{...s,rows:[{...s.rows[0],value:9,version:8}]}});
+  input.value="1.4";input.oninput();
+  ui.button("写入").click();
+  assert.deepEqual([ui.messages.at(-1).version,ui.messages.at(-1).value],[7,"1.4"]);
+});
+
+test("Flash section reports demand separately from mutation messages",()=>{
+  const side=render(false), monitor=render("monitor"), management=render();
+  assert.equal(side.messages[0].flashOpen,false);
+  assert.equal(monitor.messages[0].flashOpen,false);
+  assert.equal(management.messages[0].flashOpen,true);
+  side.fire({state:state()});
+  side.button("Flash 保存记录").onclick();
+  assert.equal(side.messages.at(-1).action,"flashVisibility");
+  assert.equal(side.messages.at(-1).visible,true);
+  const refresh=side.all().find(e=>e.title==="重新读取 Flash 记录");
+  refresh.onclick();
+  assert.deepEqual([side.messages.at(-1).action,side.messages.at(-1).scope],["refreshFlash","one"]);
+  side.button("Flash 保存记录").onclick();
+  assert.equal(side.messages.at(-1).visible,false);
+  assert(!side.all().some(e=>e.title==="重新读取 Flash 记录"));
+});
+
+test("read-only variables cannot grant MCP write access even with a stale permission flag",()=>{
+  const ui=render("monitor"),s=state();
+  s.rows[0].writable=false;
+  s.rows[0].mcpAllowed=true;
+  ui.fire({state:s});
+  const box=()=>ui.all().find(n=>n["aria-label"]==="允许 MCP 修改 RAM · kp");
+  assert(ui.button("写入").disabled && ui.button("保存").disabled && box().disabled);
+  assert.equal(box().checked,false);
+  assert.match(ui.text(),/只读/);
+  assert.match(box()["aria-description"],/只读变量/);
+  box().checked=true;
+  box().onchange();
+  assert.equal(box().checked,false);
+  assert.deepEqual(ui.messages.map(m=>m.action),["ready"]);
+  s.rows[0].writable=true;
+  s.rows[0].mcpAllowed=false;
+  ui.fire({state:s});
+  assert.match(box()["aria-description"],/不会立即写入/);
+});
+
+test("AI controls · require capability, pin the annotation target, keep monitoring independent",()=>{
+  const ui=render("monitor"),s=state();
+  Object.assign(s,{annotationAvailable:true,annotationBuildId:"firmware",annotationIndexDigest:"index"});
+  ui.fire({state:s});
+  assert(ui.button("标注"));
+  assert(!ui.button("AI 生成"));
+  const available={...s,annotationAIAvailable:true};
+  ui.fire({state:available});
+  ui.button("AI 生成").click();
+  assert.deepEqual(JSON.parse(JSON.stringify(ui.messages.at(-1))),{
+    action:"annotationGenerate",scope:"one",target:{build_id:"firmware",index_digest:"index",var_key:"a"},
+  });
+  ui.button("AI 批量标注").click();
+  assert.equal(ui.messages.at(-1).action,"annotationBatch");
+  ui.button("标注任务").click();
+  assert.equal(ui.messages.at(-1).action,"annotationJobs");
+  ui.fire({state:{...available,annotationAIBusy:true}});
+  assert(ui.button("AI 批量标注").disabled);
+  ui.button("LOG 监听 (1)").click();
+  assert.equal(ui.button("LOG 监听 (1)")["aria-selected"],"true");
+  ui.button("变量监听 (1)").click();
+  ui.fire({state:{...available,rows:[{...s.rows[0],annotation:{display_name:"速度"}}]}});
+  assert(ui.button("标注"));
+  assert(!ui.button("AI 生成"));
+  ui.fire({state:{...available,trusted:false}});
+  assert(ui.button("AI 生成").disabled);
+  assert(ui.button("标注任务").disabled);
+});
+
+test("web_ui panel/off suppress incompatible browser links while legacy Host still works",()=>{
+  const ui=render(false),s=state();
+  for(const [mode,full,drive] of [[undefined,true,true],["full",true,true],["panel",false,true],["off",false,false]]) {
+    ui.fire({state:{...s,status:{...s.status,capabilities:["triggers"],web_ui:mode}}});
+    assert.equal(!!ui.button("网页工作台"),full);
+    assert.equal(!!ui.button("触屏控制"),drive);
+  }
 });

@@ -2,6 +2,7 @@
 
 #if AGENT_ENABLE_PARAM_FLASH
 #include "flash_store.h"
+#include "agent_codec.h"
 #include <string.h>
 
 #define PARAMETER_SCHEMA  0x50415201U
@@ -26,9 +27,7 @@ extern const uint8_t smartcar_build_id[16];
 
 static bool valid(uint32_t address, uint8_t length)
 {
-    return (length == 1U || length == 2U || length == 4U) && address &&
-           address <= UINT32_MAX - length && !(address & (length - 1U)) &&
-           Agent_PortMemoryAllowed(address, length, true);
+    return Agent_ValidateAccess(address, length, true) == AGENT_STATUS_OK;
 }
 
 static bool overlaps(const parameter_entry_t *entry, uint32_t address, uint8_t length)
@@ -92,10 +91,8 @@ size_t Agent_ParameterList(uint8_t payload[AGENT_V2_MAX_PAYLOAD])
             continue;
         }
         ++payload[16];
-        for (unsigned shift = 0U; shift < 32U; shift += 8U)
-        {
-            payload[used++] = (uint8_t)(entry->address >> shift);
-        }
+        agent_write_u32_le(payload + used, entry->address);
+        used += 4U;
         payload[used++] = entry->length;
         memcpy(payload + used, entry->value, entry->length);
         used += entry->length;

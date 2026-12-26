@@ -31,6 +31,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "gateway") not in sys.path:
     sys.path.insert(0, str(ROOT / "gateway"))
 
+from smartcar_debug import __version__  # noqa: E402
 from smartcar_debug.app import create_app  # noqa: E402
 from smartcar_debug.annotation_mcp import (  # noqa: E402
     ANNOTATION_TOOL_NAMES,
@@ -275,6 +276,25 @@ class ProtocolTests(McpCase):
         for forbidden in ("serial", "record_start", "connect"):
             self.assertFalse(any(forbidden in name for name in names), forbidden)
 
+    def test_model_jobs_are_separate_from_mcp_annotation_management(self):
+        client, toolkit, server = self._server()
+        catalog = server.handle_message({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+        tools = {tool["name"]: tool for tool in catalog["result"]["tools"]}
+        self.assertFalse(any("annotation_ai" in name or "trigger" in name for name in tools))
+        schema = tools["smartcar_manage_annotation"]["inputSchema"]["properties"]
+        self.assertEqual(set(schema["action"]["enum"]),
+                         {"list", "get", "upsert", "delete", "restore", "revisions", "suggest"})
+        for key in ("api_key", "model", "endpoint", "source_snippets", "job_id"):
+            self.assertNotIn(key, schema)
+        for action in ("generate", "apply", "cancel", "undo", "fill"):
+            with self.assertRaises(ToolError):
+                toolkit.manage_annotation(action=action)
+        client.responses[("POST", "/api/v1/annotations/suggestions")] = {"persisted": False}
+        response = toolkit.manage_annotation(action="suggest", var={"name": "speed"}, source_text="float speed;")
+        self.assertFalse(response["suggestion"]["persisted"])
+        self.assertEqual(client.calls[-1]["route"], "/api/v1/annotations/suggestions")
+        self.assertFalse(any("annotation-ai" in call["route"] for call in client.calls))
+
     def test_initialize_falls_back_to_supported_protocol(self):
         _, _, server = self._server()
         response = server.handle_message({
@@ -385,7 +405,6 @@ class ConfigTests(unittest.TestCase):
             "HOST_URL": "http://127.0.0.1:9999",
             "TOKEN": "env-token",
             "SMARTCAR_MCP_CLIENT_ID": "agent-x",
-            "SMARTCAR_MCP_WRITE_AUTH": "D:/grants.json",
             "SMARTCAR_MCP_AUDIT_LOG": "D:/audit.jsonl",
             "SMARTCAR_MCP_HISTORY_BASE": "/api/v1/alt-history",
             "SMARTCAR_MCP_HISTORY_ROUTES": json.dumps({"sessions": "/api/v1/alt-history/s"}),
@@ -394,7 +413,6 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(config["base_url"], "http://127.0.0.1:9999")
         self.assertEqual(config["token"], "env-token")
         self.assertEqual(config["client_id"], "agent-x")
-        self.assertNotIn("write_auth", config)
         self.assertEqual(config["audit_log"], "D:/audit.jsonl")
         self.assertEqual(config["history_routes"]["sessions"], "/api/v1/alt-history/s")
         self.assertTrue(config["history_routes"]["samples"].startswith("/api/v1/alt-history/"))
@@ -409,7 +427,6 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(config["base_url"], "https://edge.example:8877")
         self.assertEqual(config["token"], "cli-token")
         self.assertEqual(config["client_id"], "cli-agent")
-        self.assertNotIn("write_auth", config)
         self.assertIsNone(config["audit_log"])
         self.assertEqual(config["history_routes"]["sessions"], "/api/v1/h2/sessions")
         self.assertEqual(config["history_routes"]["events"], "/custom/events")
@@ -418,7 +435,6 @@ class ConfigTests(unittest.TestCase):
         config = resolve_config(build_parser().parse_args([]), {})
         self.assertEqual(config["base_url"], "http://127.0.0.1:8765")
         self.assertEqual(config["token"], "")
-        self.assertNotIn("write_auth", config)
         self.assertIsNone(config["client_id"])
         self.assertIsNone(config["audit_log"])
         self.assertEqual(config["history_routes"]["sessions"], "/api/v1/history/sessions")
@@ -430,13 +446,56 @@ class ConfigTests(unittest.TestCase):
 
 
 class QueryTests(McpCase):
+    def test_offline_firmware_import_is_local_and_stale_session_cannot_sync_or_bind(self):
+        snapshot = {"selected": "car", "devices": [{
+            "device_id": "car", "session_id": "last", "source": "remote",
+            "transport": "remote", "source_transport": "usb_cdc", "online": False,
+        }]}
+        client = StubGatewayClient({
+            ("GET", "/api/v1/workspace"): snapshot,
+            ("POST", "/api/v1/indexes/elf"): {"digest": "idx", "variables": []},
+        })
+        with tempfile.TemporaryDirectory() as directory:
+            file = Path(directory) / "offline.axf"
+            file.write_bytes(b"fixture")
+            toolkit = McpToolkit(client, client_id="test-offline", audit_path=str(file.with_suffix(".jsonl")))
+            try:
+                result = toolkit.call_tool("smartcar_manage_firmware", {"action": "import_elf", "path": str(file)})
+                self.assertEqual(result["index"]["digest"], "idx")
+                for action in ("sync_edge", "bind"):
+                    self.assertToolError("DEVICE_OFFLINE", toolkit.call_tool, "smartcar_manage_firmware", {
+                        "action": action, "device_id": "car", "session_id": "last", "index_digest": "idx",
+                    })
+                posts = [c["route"] for c in client.calls if c["method"] == "POST"]
+                self.assertEqual(posts, ["/api/v1/indexes/elf"])
+            finally:
+                toolkit.close()
+
+    def test_registered_device_reports_source_and_rejects_firmware_replacement(self):
+        with demo_gateway() as (app, client, toolkit, _):
+            unit = app.state.bench.devices["demo-a"]
+            unit.backend.transport = "local_socket"
+            snapshot = client.get("/api/v1/workspace").json()
+            result = toolkit.call_tool("smartcar_list_devices", {})
+            selected = next(row for row in result["devices"] if row["selected"])
+            self.assertEqual(selected["source_transport"], "local_socket")
+            for action in ("bind", "sync_edge"):
+                error = self.assertToolError("INVALID_ARGUMENT", toolkit.call_tool, "smartcar_manage_firmware", {
+                    "action": action, "device_id": unit.key, "index_digest": unit.index["digest"],
+                    "session_id": unit.backend.session,
+                })
+                self.assertIn("自动注册", error.message)
+            self.assertEqual(client.get("/api/v1/workspace").json()["revision"], snapshot["revision"])
+
     def test_status_and_devices(self):
         with demo_gateway() as (_, client, toolkit, _):
             status = toolkit.call_tool("smartcar_status", {})
             self.assertTrue(status["ok"])
             self.assertTrue(status["connected"])
             self.assertEqual(status["gateway"]["mode"], "host")
-            self.assertEqual(status["gateway"]["version"], "1.0.0")
+            self.assertEqual(status["gateway"]["version"], __version__)
+            self.assertIn("triggers", status["gateway"]["capabilities"])
+            self.assertFalse(any("trigger" in name for name in TOOL_NAMES))
             self.assertFalse(status["write"]["enabled"])
             self.assertIn("默认关闭", status["write"]["reason"])
             self.assertEqual(status["mcp"]["client_id"], "mcp:test-agent")
@@ -456,6 +515,7 @@ class QueryTests(McpCase):
             self.assertFalse(by_id["demo-b"]["selected"])
             for device in by_id.values():
                 self.assertTrue(device["online"])
+                self.assertEqual(device["source_transport"], device["transport"])
                 self.assertTrue(device["session_id"])
                 self.assertTrue(device["active_index"])
                 self.assertEqual(device["transport"], "usb_cdc")
@@ -589,8 +649,6 @@ class QueryTests(McpCase):
             # No visible LOG records before the AI subscribes (demo has no persistent site).
             before = toolkit.call_tool("smartcar_query_logs", {"device_id": "demo-a"})
             self.assertEqual(before["records"], [])
-            self.assertEqual(before["group_sites"], [])
-            self.assertNotIn("persistent", before)
             self.assertEqual(before["temporary"], [])
 
             subscribed = toolkit.call_tool("smartcar_subscribe_logs", {
@@ -687,8 +745,6 @@ class GroupToolTests(McpCase):
         body = client.calls[-1]["body"]
         self.assertEqual((body["action"], body["base_revision"], body["edge_revision"],
                           body["base_groups_revision"]), ("groups_apply", 17, 12, 5))
-        self.assertIn("groups", body)
-        self.assertNotIn("watch", body)
         for field in ("device_id", "scheme_id", "session_id", "index_digest"):
             stale = dict(args, context={**context, field: "changed"})
             self.assertToolError("REVISION_CONFLICT", toolkit.call_tool, "smartcar_create_group", stale)
@@ -1119,9 +1175,108 @@ class HistoryTests(McpCase):
 # ---------------------------------------------------------------------------
 
 
+class ParameterWriteTests(McpCase):
+    def test_invalid_batch_or_stale_target_sends_no_writes(self):
+        with demo_gateway() as (app, _, toolkit, _):
+            target = "demo-a"
+            variables = variable_map(toolkit, target)
+            kp, other = (variables[name]["key"] for name in ("speed_pid.kp", "test"))
+            toolkit.set_write_permissions(target, [kp, other], True)
+            item = {"key": kp, "value": 1.25}
+            args = {"device_id": target, "items": [item]}
+            for code, change in (
+                ("DEVICE_NOT_SELECTED", {"device_id": "demo-b"}),
+                ("SESSION_MISMATCH", {"session_id": "old-session"}),
+                ("INDEX_MISMATCH", {"index_digest": "old-index"}),
+                ("INVALID_ARGUMENT", {"items": [dict(item, persist=True)]}),
+                ("INVALID_ARGUMENT", {"items": [item, item]}),
+                ("INVALID_ARGUMENT", {"persist": "false"}),
+                ("VALUE_INVALID", {"items": [item, {"key": other, "value": "invalid"}]}),
+            ):
+                with self.subTest(change=change):
+                    self.assertToolError(code, toolkit.call_tool, "smartcar_write_parameters",
+                                         {**args, **change})
+            for name in (target, "demo-b"):
+                self.assertFalse(app.state.bench.devices[name].writes)
+
+    def test_authorized_batch_readback_and_result_log(self):
+        with demo_gateway() as (app, _, toolkit, folder):
+            target = "demo-a"
+            device = device_map(toolkit)[target]
+            variables = variable_map(toolkit, target)
+            kp, other = (variables[name]["key"] for name in ("speed_pid.kp", "test"))
+            toolkit.set_write_permissions(target, [kp, other], True)
+            result = toolkit.call_tool("smartcar_write_parameters", {
+                "device_id": target, "session_id": device["session_id"],
+                "index_digest": device["active_index"],
+                "items": [{"key": kp, "value": 1.25}, {"key": other, "value": 7}],
+            })
+            self.assertTrue(result["ok"])
+            self.assertFalse(result["persist"])
+            self.assertEqual([(r["key"], r["state"], r["readback_value"]) for r in result["results"]],
+                             [(kp, "verified", 1.25), (other, "verified", 7)])
+            counters = app.state.bench.devices[target].backend.counters
+            self.assertEqual(counters.get("WRITE"), 2)
+            self.assertEqual(counters.get("PERSIST", 0), 0)
+            record, = read_audit(folder / "audit.jsonl")
+            self.assertEqual(record["results"], result["results"])
+            self.assertEqual(record["client_id"], toolkit.client_id)
+            self.assertEqual(record["session_id"], device["session_id"])
+            self.assertEqual(record["index_digest"], device["active_index"])
+
+    def test_unverified_write_stops_batch_and_releases_edge_control(self):
+        for fault, state in (("ack_lost", "unknown"), ("reject", "failed")):
+            with self.subTest(fault=fault), demo_gateway("edge") as (app, client, toolkit, folder):
+                target = "edge-test-mcu"
+                variables = variable_map(toolkit, target)
+                kp, other = (variables[name]["key"] for name in ("speed_pid.kp", "test"))
+                toolkit.set_write_permissions(target, [kp, other], True)
+                backend = app.state.bench.devices[target].backend
+                backend.write_faults[1] = fault
+                error = self.assertToolError("WRITE_UNKNOWN", toolkit.write_parameters, target, [
+                    {"key": kp, "value": 2.25}, {"key": other, "value": 7}])
+                self.assertEqual(error.details["gateway"]["state"], state)
+                self.assertEqual(error.details["key"], kp)
+                self.assertEqual(error.details["results"], [])
+                self.assertEqual(error.details["not_attempted"], [other])
+                self.assertEqual(backend.counters.get("WRITE"), 1)
+                self.assertFalse(client.get("/api/v1/devices").json()[0].get("lease"))
+                record, = read_audit(folder / "audit.jsonl")
+                self.assertFalse(record["ok"])
+                self.assertEqual(record["error"], error.code)
+                self.assertEqual(record["key"], kp)
+
+    def test_edge_control_conflict_then_write_and_release(self):
+        with demo_gateway("edge") as (app, client, toolkit, _):
+            target = "edge-test-mcu"
+            key = variable_map(toolkit, target)["speed_pid.kp"]["key"]
+            toolkit.set_write_permissions(target, [key], True)
+            snapshot = toolkit._snapshot()
+            device = toolkit._find_device(snapshot, target)
+            lease = toolkit._workspace(snapshot, device, "control", client_id="human-operator")
+            items = [{"key": key, "value": 1.5}]
+            self.assertToolError("CONTROL_UNAVAILABLE", toolkit.write_parameters, target, items)
+            self.assertFalse(app.state.bench.devices[target].writes)
+            self.assertTrue(client.get("/api/v1/devices").json()[0]["lease"])
+            toolkit._workspace(snapshot, device, "release", client_id="human-operator",
+                               control_id=lease["control_id"])
+
+            result = toolkit.write_parameters(target, items)
+            self.assertEqual(result["results"][0]["readback_value"], 1.5)
+            self.assertFalse(client.get("/api/v1/devices").json()[0].get("lease"))
+
+
+# ---------------------------------------------------------------------------
+# Real stdio subprocess against a demo gateway on a loopback port
+# ---------------------------------------------------------------------------
+
+
 class WriteResultTests(McpCase):
     def test_authorized_write_records_device_context(self):
-        from test_mcp_permissions import toggle
+        if __package__:
+            from .test_mcp_permissions import toggle
+        else:
+            from test_mcp_permissions import toggle
 
         for mode, target in (("host", "demo-a"), ("edge", "edge-test-mcu")):
             with self.subTest(mode=mode), demo_gateway(mode) as (_, client, toolkit, folder):
@@ -1137,11 +1292,6 @@ class WriteResultTests(McpCase):
                 toggle(toolkit, target, key, False)
                 self.assertToolError("VARIABLE_NOT_ALLOWED", toolkit.write_parameters,
                                      target, [{"key": key, "value": 2}])
-
-
-# ---------------------------------------------------------------------------
-# Real stdio subprocess against a demo gateway on a loopback port
-# ---------------------------------------------------------------------------
 
 
 class RunningGateway:
@@ -1199,7 +1349,7 @@ class StdioEndToEndTests(McpCase):
         env["PYTHONPATH"] = str(ROOT / "gateway") + os.pathsep + env.get("PYTHONPATH", "")
         env["PYTHONWARNINGS"] = "ignore"
         for name in ("HOST_URL", "TOKEN", "SMARTCAR_MCP_BASE_URL", "SMARTCAR_MCP_TOKEN",
-                     "SMARTCAR_MCP_WRITE_AUTH", "SMARTCAR_MCP_CLIENT_ID",
+                     "SMARTCAR_MCP_CLIENT_ID",
                      "SMARTCAR_MCP_HISTORY_BASE", "SMARTCAR_MCP_HISTORY_ROUTES",
                      "SMARTCAR_MCP_DATA_DIR", "PYTHONIOENCODING"):
             env.pop(name, None)

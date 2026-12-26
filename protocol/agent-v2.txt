@@ -16,6 +16,8 @@ Flags bits 0–3 hold max groups; bit 4 reports image support.
 Bit 7 means the peer implements CAPS_EXT (29); bits 5 and 6 remain reserved.
 Legacy peers keep the same CAPS length and may ignore bit 7.
 ACK             <BB> echoed request command and status, header sequence echoed.
+WRITE       4   <IB> address and width, followed by exactly width scalar bytes.
+                The gateway reads the same scalar back before reporting success.
 GROUP_SET   9   <BIHB> group ID, generation, period ms, count, then count <IB>.
 GROUP_CLEAR 10  <B> group ID.
 GROUP_SAMPLE 11 <BIIQ> group ID, generation, sample sequence, monotonic µs;
@@ -35,9 +37,16 @@ IMAGE_CHUNK 17  <BIQHHHBII> stream ID, frame ID, capture µs, width, height,
                 GRAY8 can include row padding. For binary, unused bits in the
                 last byte of a row are ignored by the decoder.
 OVERLAY     18  Reserved.
+PARAM_LIST  23  Empty query. Reply command 23 with <16sB> build ID and count,
+                followed by count entries, each <IB> address and byte width
+                then exactly width saved bytes. At most 32 entries.
+PARAM_REMOVE 24 <16sIB> build ID, address and width, followed by the expected
+                saved bytes. Remove this boot override only if it still matches.
+TRIGGER     25  <BI> nonzero action ID and nonzero u32 request ID. Standard ACK.
 CAPS_EXT    29  Empty query. Reply with command 29 and a u32 feature mask.
                 Bit 0 enables STATS, bit 1 enables LOG and bit 2 enables
-                PERSIST (22). Bit 3 remains reserved for business commands.
+                PERSIST (22). Bit 3 enables PARAM_LIST and PARAM_REMOVE (23/24).
+                Bit 4 enables TRIGGER (25). Other bits remain reserved.
 
 Group IDs 0–3, up to 32 slots across groups. A failed local GROUP_SET leaves
 the active group unchanged; use a nonzero generation. Send once-only writes.
@@ -67,3 +76,31 @@ parameter in the Flash record, and confirms the save via ACK. Status 13 means
 the RAM value changed, 14 means Flash did not confirm the save, and 10 means
 the 32-entry table is full. Firmware applies saved entries before application
 tasks start only when the saved record passes its CRC and build ID matches.
+
+TRIGGER is an optional application event. Firmware advertises bit 4 only with
+a registered handler. Action 1 requests a start. Additional action IDs require
+an explicit application mapping and a matching gateway allow-list. Request IDs
+increase strictly within one HELLO session. The receiver consumes a new ID
+before application dispatch, including when the handler rejects the event.
+Status 15 denotes rejection or a reused ID. ACK success confirms acceptance
+only. The application owns physical interlocks, execution and any stop logic.
+Never retry on timeout. HELLO resets the sequence. The wire format does not
+authenticate the sender or enforce the browser's 5-second unlock window.
+
+Linux same-board transport only
+
+A local Unix SOCK_STREAM peer first sends the following unframed catalogue.
+Both peers check SO_PEERCRED for the same effective UID. The parent directory
+is private (0700) and the socket is 0600. No catalogue is sent on a serial link.
+
+    <4sH>     magic SCL1, number of registered fields (0..256)
+    <HBBBBI>  slot, type, flags, name length, source basename length, line
+              followed by the two UTF-8 strings, 1..127 bytes each, no NUL.
+
+Each nonzero slot and name is unique. Type IDs 1..8 are uint8, int8, uint16,
+int16, uint32, int32, float32 and bool8. Only flag bit 0 (write allowed) is
+defined. The application sends a nonzero 16-byte build ID in CAPS. The gateway
+creates a portable EM_SMARTCAR index. Wire addresses are slot * 4, independent
+of native pointer width. No pointers cross the socket. Only exact registered
+addresses, widths and access directions are valid. No MCU Flash commands are
+available. After the catalogue the normal COBS HELLO and Agent v2 flow apply.

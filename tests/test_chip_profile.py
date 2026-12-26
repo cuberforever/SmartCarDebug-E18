@@ -10,6 +10,8 @@ from unittest.mock import AsyncMock, patch
 from smartcar_debug import agent_protocol as wire
 from smartcar_debug.chip_profile import RT1064, serial_profile
 from smartcar_debug.serial_device import SerialTransport
+from smartcar_debug.settings import Settings
+from smartcar_debug.target import SerialTarget
 from smartcar_debug.workbench import Device
 
 
@@ -64,3 +66,33 @@ class ChipTests(unittest.IsolatedAsyncioTestCase):
         for var.address in (0x20000000, 0x800000ff, 0x80000100):
             with self.assertRaises(ValueError):
                 Device.variable(device, "v")
+
+    async def test_explicit_toml_target_keeps_build_and_memory_checks(self):
+        config = Path(self.path).with_suffix(".toml")
+        config.write_text('[serial_target]\narch = "EM_RISCV"\nwake_cdc = false\n'
+                          'ram = [[0x80000000, 0x80000100]]\n'
+                          f'build_id = "{self.build.hex()}"\n', encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "SMARTCAR_PORT_PROFILE"):
+            Settings.load(config)
+        with patch.dict(os.environ):
+            del os.environ["SMARTCAR_PORT_PROFILE"]
+            settings = Settings.load(config)
+            target = settings.serial_target
+            self.assertFalse(target.wake_cdc)
+            self.assertTrue(target.allows(0x800000fc, 4))
+            self.assertFalse(target.allows(0x80000100, 4))
+            self.assertFalse(target.allows(0x20000000, 4))
+            transport = SerialTransport("unused", 115200, target=target)
+            with self.assertRaisesRegex(ValueError, "build_id"):
+                transport.command = AsyncMock(return_value=wire.CAPS.pack(32, 0, 7, 4, 1, 32, 480, bytes(16), 1))
+                await transport._handshake()
+            transport.command = AsyncMock(return_value=wire.CAPS.pack(32, 0, 7, 4, 1, 32, 480, self.build, 1))
+            await transport._handshake()
+            self.assertEqual(transport.build_id, self.build.hex())
+        with self.assertRaisesRegex(ValueError, "SMARTCAR_PORT_PROFILE"):
+            SerialTransport("unused", 115200, target=target)
+
+    def test_bad_toml_build_pins_fail_closed(self):
+        for bad in (None, False, 7, "0" * 32, "F" * 32, "1" * 31, "x" * 32):
+            with self.subTest(build=bad), self.assertRaisesRegex(ValueError, "build_id"):
+                SerialTarget.from_config({"arch": "EM_ARM", "ram": [[8, 16]], "build_id": bad})

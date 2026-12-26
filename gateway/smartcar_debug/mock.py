@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from .index import FORMAT, PARSER, Variable, digest
 from .images import mock_image
-from .agent_protocol import FEATURE_LOG, FEATURE_PARAM_FLASH, FEATURE_PARAM_LIST
+from .agent_protocol import FEATURE_LOG, FEATURE_PARAM_FLASH, FEATURE_PARAM_LIST, FEATURE_TRIGGER
 
 
 def demo_index(device_id):
@@ -32,7 +32,7 @@ class MockTransport:
     bits = 32
     protocol = 2
     image_supported = True
-    features = FEATURE_LOG | FEATURE_PARAM_FLASH | FEATURE_PARAM_LIST
+    features = FEATURE_LOG | FEATURE_PARAM_FLASH | FEATURE_PARAM_LIST | FEATURE_TRIGGER
 
     def __init__(self, index, *, clock_ns=time.monotonic_ns):
         self.build_id = index["build_id"]
@@ -64,6 +64,18 @@ class MockTransport:
         self.log_sequence = 0
         self.log_due = {}
         self.log_stats = {"queue_drops": 0, "rate_limited": 0}
+        self.trigger_sequence = 0
+
+    async def trigger(self, action_id, *, deadline):
+        """Acknowledge a simulated event without touching the variable map."""
+        if not self.online:
+            raise ConnectionError("模拟设备离线")
+        if time.monotonic() >= deadline:
+            raise ValueError("解锁已过期，请重新解锁")
+        self.trigger_sequence += 1
+        self.transactions.append(("TRIGGER", action_id, self.trigger_sequence))
+        self.counters["TRIGGER"] += 1
+        return self.trigger_sequence
 
     async def configure_logs(self, *, build_id, generation, sites):
         if not self.online or build_id != self.build_id:
@@ -89,6 +101,7 @@ class MockTransport:
 
     def reconnect(self):
         self.close()
+        self.trigger_sequence = 0
         self.log_rules.clear()
         self.online = True
         self.session = uuid4().hex

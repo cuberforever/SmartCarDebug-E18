@@ -1549,6 +1549,22 @@ class VariableAnnotations:
             ).fetchone()
         return _row_to_record(row) if row is not None else None
 
+    def existing_keys(self, build_id, keys):
+        """Fetch only current keys. Do not expose other annotations to a provider."""
+        build_id = _required_key(build_id, "build_id", MAX_BUILD_ID)
+        found = set()
+        with self._lock:
+            conn = self._conn()
+            for start in range(0, len(keys), 400):
+                batch = keys[start:start + 400]
+                marks = ",".join("?" for _ in batch)
+                rows = conn.execute(
+                    f"SELECT var_key FROM {TABLE} WHERE build_id=? AND var_key IN ({marks})",
+                    (build_id, *batch),
+                )
+                found.update(key for key, in rows)
+        return found
+
     def list(self, build_id=None, *, tag=None, provenance=None, limit=None, offset=0):
         """List annotations, optionally filtered by build / exact tag / provenance.
 

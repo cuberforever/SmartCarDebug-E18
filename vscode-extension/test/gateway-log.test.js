@@ -262,3 +262,35 @@ test("failed lease renewal retries without stopping output or spamming", async (
   assert.equal(posts.length, 4);
   assert.equal(h.timers.size, 1);
 });
+
+test("LOG QuickPick cannot apply IDs from a different session or replace a concurrent selection",async t=>{
+  const h=harness(t);
+  const original=vscodeMock.window.showQuickPick;
+  t.after(()=>{vscodeMock.window.showQuickPick=original;});
+  for (const [changed,warning] of [
+    [view({session_id:"second"}),/会话已切换/],
+    [view({device_id:"another"}),/设备或会话已切换/],
+    [view({sites:[{id:1,source:"other.c",line:5}]}),/目录已更新/],
+    [view({temporary:[2]}),/监听已更新/],
+  ]) {
+    h.setLatest(view());
+    vscodeMock.window.showQuickPick=async items=>{h.setLatest(changed);return [items[0]];};
+    await commands.get("rt1064Agent.gateway.logSelect")();
+    assert.match(errors.at(-1),warning);
+  }
+  assert(!h.requests.some(x=>x.method==="POST"));
+  assert.equal(h.timers.size,0);
+});
+
+test("LOG QuickPick preserves rates and alarms changed while the picker was open",async t=>{
+  const h=harness(t);
+  const original=vscodeMock.window.showQuickPick;
+  t.after(()=>{vscodeMock.window.showQuickPick=original;});
+  vscodeMock.window.showQuickPick=async items=>{
+    h.setLatest(view({temporary_rules:{sites:[1,2],period_ms:15,alarm:true}}));
+    return [items[1]];
+  };
+  await commands.get("rt1064Agent.gateway.logSelect")();
+  const [{body}]=h.requests.filter(x=>x.method==="POST");
+  assert.deepEqual([body.device_id,body.session_id,body.sites,body.period_ms,body.alarm],["dev1","s1",[2],15,true]);
+});

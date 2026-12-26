@@ -20,3 +20,15 @@ data_dir = "C:/Users/CHANGE_ME/.smartcar-debug/host"
 # This is the CA public certificate on the PC (keep it in _local/ or outside the
 # repo), not the Edge server certificate/key. Never put ca.key here.
 # remote_ca = "C:/Users/CHANGE_ME/smartcar-ca/ca.crt"
+
+# Optional cloud annotation. Replace these examples with a compatible API
+# base and model ID. Set the key in the Host environment, never in this file.
+# [annotation_ai]
+# enabled = true
+# base_url = "https://model.example.invalid/v1"
+# model = "your-model-id"
+# api_key_env = "SMARTCAR_AI_API_KEY"
+# batch_size = 8
+# timeout_seconds = 60
+# allow_source = false
+# json_mode = true

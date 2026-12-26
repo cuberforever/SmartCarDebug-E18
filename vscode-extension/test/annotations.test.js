@@ -23,6 +23,8 @@ Module._load = function (name, parent, isMain) {
   return originalLoad.call(this, name, parent, isMain);
 };
 const {GatewayWatch} = require("../gateway-watch");
+const {AnnotationPanels} = require("../annotation-panels");
+const {annotationOwner} = require("../gateway-annotations");
 Module._load = originalLoad;
 
 const DIGEST = "d".repeat(64);
@@ -644,4 +646,125 @@ test("refreshState · automatic capability/cache refresh, current value, legacy 
   assert.equal(annotationCalls, 1);
   assert.equal(host.index.digest, DIGEST);
   assert.equal(host.currentValue("k1"), 12.5);
+});
+
+test("a delayed annotation list cannot overwrite a newer save or restore a deleted annotation",async t=>{
+  const index=makeIndex();
+  const host=makeHost({index,snapshot:snapshotFor(index),health:{capabilities:["annotations"]}});
+  let finish;
+  const calls=[];
+  host.annotations.request=async(route,options={})=>{
+    calls.push([route,options.method]);
+    if(route==="workspace")return host.snapshot;
+    if(route.startsWith("annotations?"))return new Promise(resolve=>{finish=resolve;});
+    if(options.method==="PUT")return record("k1",{display_name:"新名称",revision:9});
+    if(options.method==="DELETE")return {deleted:true};
+    throw new Error(route);
+  };
+  host.syncAnnotationState();
+  const load=host.annotationCache.loading;
+  await host.saveAnnotation(targetFor("k1"),{display_name:"新名称",expected_revision:8});
+  await host.deleteAnnotation(targetFor("k2"),2);
+  finish({items:[{annotation:record("k1",{revision:8})},{annotation:record("k2",{revision:2})}],has_more:false});
+  await load;
+  assert.equal(host.annotationSummary("k1").display_name,"新名称");
+  assert.equal(host.annotationSummary("k2"),null);
+  assert.equal(calls.filter(([,method])=>method==="PUT").length,1);
+});
+
+test("identical firmware on different vehicles isolates annotation caches, drafts and delayed responses",async()=>{
+  const index=makeIndex(), first=snapshotFor(index), second=structuredClone(first);
+  first.instance_id=second.instance_id="local-host";
+  first.devices[0].source="remote";
+  second.selected=second.devices[0].device_id="edge-B";
+  second.devices[0].source="remote";
+  const host=makeHost({index,snapshot:first,health:{capabilities:["annotations"]}});
+  const panels=host.view.annotations=new AnnotationPanels(host,()=>{},()=>{});
+  const target=targetFor(),owner=annotationOwner(host);
+  let finishList,finishGet;
+  host.annotations.request=async route=>{
+    if (route.startsWith("annotations?")) return new Promise(resolve=>{finishList=resolve;});
+    return new Promise(resolve=>{finishGet=resolve;});
+  };
+  host.syncAnnotationState();
+  const pendingList=host.annotationCache.loading;
+  const pendingGet=host.getAnnotation(target);
+  const session={owner,key:panels.draftKey(target,"k1"),target,panel:{title:"A",webview:{postMessage(){}}}};
+  await panels.annotationMessage(session,{action:"annotationDraft",draft:{expected:0,values:{display_name:"A 的草稿"}}});
+  assert(panels.hasDraft(target,"k1"));
+  host.adoptSnapshot(second);
+  assert.equal(host.annotationSummary("k1"),null);
+  assert.equal(panels.hasDraft(target,"k1"),false);
+  assert.throws(()=>panels.annotationVariable(target,owner),/会话已切换/);
+  host.annotations.request=async()=>({items:[{annotation:record("k1",{display_name:"B 的速度"})}],has_more:false});
+  host.syncAnnotationState();
+  await host.annotationCache.loading;
+  finishList({items:[{annotation:record("k1",{display_name:"A 的速度"})}],has_more:false});
+  finishGet(record("k1",{display_name:"过期的响应"}));
+  assert.equal((await pendingList).stale,true);
+  await assert.rejects(pendingGet,{status:409,code:"target_mismatch"});
+  assert.equal(host.annotationSummary("k1").display_name,"B 的速度");
+  host.adoptSnapshot(first);
+  assert.equal(host.annotationSummary("k1"),null);
+  assert(panels.hasDraft(target,"k1"));
+  panels.dispose();
+});
+
+test("annotation writes reject a restarted Host or device session even when firmware and index are identical",async()=>{
+  const index=makeIndex();
+  const snapshot=snapshotFor(index);
+  snapshot.instance_id="host-1";
+  const host=makeHost({snapshot,index,health:{capabilities:["annotations"]}});
+  host.annotationAvailable=true;
+  const calls=[];
+  for (const update of [s=>{s.instance_id="host-2";},s=>{s.devices[0].session_id="session-2";}]) {
+    const changed=structuredClone(snapshot);update(changed);
+    host.annotations.request=async(route,options={})=>{calls.push([route,options.method]);return changed;};
+    await assert.rejects(host.saveAnnotation(targetFor(),{display_name:"人工结果",expected_revision:0}),
+      {status:409,code:"target_mismatch"});
+  }
+  assert.equal(calls.length,2);
+  assert(calls.every(([route])=>route==="workspace"));
+});
+
+test("all annotation reads, pages, revision and mutation requests pin the URL-encoded Host, device and session",async t=>{
+  const old=global.fetch;
+  t.after(()=>{global.fetch=old;});
+  const index=makeIndex(), snapshot=snapshotFor(index), device=snapshot.devices[0];
+  snapshot.instance_id="Host 实例/%";
+  snapshot.selected=device.device_id="Edge 一/MCU";
+  device.session_id="会话 a/b";
+  const host=makeHost({snapshot,index,health:{capabilities:["annotations"]}});
+  const seen=[];
+  global.fetch=async(url,options={})=>{
+    const route=url.split("/api/v1/")[1];
+    const method=options.method||"GET";
+    let data;
+    if(route==="workspace") {
+      assert.deepEqual(options.headers,{});
+      data=snapshot;
+    }else{
+      assert.deepEqual(options.headers,{
+        "X-SmartCar-Device":encodeURIComponent(device.device_id),
+        "X-SmartCar-Session":encodeURIComponent(device.session_id),
+        "X-SmartCar-Instance":encodeURIComponent(snapshot.instance_id),
+        ...(options.body?{"Content-Type":"application/json"}:{}),
+      });
+      seen.push(method+" "+route);
+      if(route.startsWith("annotations?")) {
+        const first=route.endsWith("offset=0");
+        data={items:[{annotation:record(first?"k1":"k2")}],has_more:first};
+      }else if(route.endsWith("/revisions"))data={items:[]};
+      else data=method==="DELETE"?{deleted:true}:record();
+    }
+    return {ok:true,status:200,json:async()=>structuredClone(data)};
+  };
+  host.syncAnnotationState();await host.annotationCache.loading;
+  await host.getAnnotation(targetFor());
+  await host.getAnnotationRevisions(targetFor());
+  await host.saveAnnotation(targetFor(),{display_name:"变更",expected_revision:1});
+  await host.restoreAnnotation(targetFor(),{revision:1,expected_revision:2});
+  await host.deleteAnnotation(targetFor(),1);
+  assert.equal(seen.length,7);
+  assert.equal(seen.filter(x=>x.startsWith("GET annotations?")).length,2);
 });

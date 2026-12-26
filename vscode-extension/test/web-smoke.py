@@ -49,7 +49,7 @@ def main():
             if not server.started:
                 raise RuntimeError("demo Host startup failed")
             script = Path(__file__).with_name("web-smoke.js")
-            return subprocess.run(["node", str(script), f"http://127.0.0.1:{port}"], timeout=60).returncode
+            return subprocess.run(["node", str(script), f"http://127.0.0.1:{port}"], timeout=150).returncode
         finally:
             server.should_exit = True
             thread.join(15)

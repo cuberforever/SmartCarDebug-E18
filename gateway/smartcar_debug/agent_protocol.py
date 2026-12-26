@@ -1,4 +1,4 @@
-"""Wire protocol helpers for the variable Agent."""
+"""Portable Agent v2 framing, capabilities and request/response layouts."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import struct
 import time
 from typing import Any
 
-from .chip_profile import ChipProfile, RT1064
+from .target import RT1064
 
 
 PROTOCOL_VERSION = 2
@@ -34,6 +34,7 @@ STATUS_SUB_UNKNOWN = 11
 STATUS_SUB_EXISTS = 12
 STATUS_VALUE_CHANGED = 13
 STATUS_FLASH = 14
+STATUS_TRIGGER_REJECTED = 15
 
 STATUS_NAMES = {
     STATUS_OK: "OK",
@@ -51,6 +52,7 @@ STATUS_NAMES = {
     STATUS_SUB_EXISTS: "SUB_EXISTS",
     STATUS_VALUE_CHANGED: "保存前设备 RAM 值已变化",
     STATUS_FLASH: "Flash 存储失败",
+    STATUS_TRIGGER_REJECTED: "应用未接收触发指令，或请求编号已经使用",
 }
 
 COMMAND_NAMES = {
@@ -185,9 +187,14 @@ FEATURE_STATS = 1 << 0
 FEATURE_LOG = 1 << 1
 FEATURE_PARAM_FLASH = 1 << 2
 FEATURE_PARAM_LIST = 1 << 3
+FEATURE_TRIGGER = 1 << 4
 CMD_LOG_SET, CMD_LOG_EVENT, CMD_LOG_STATS = 19, 20, 21
 CMD_PERSIST = 22
 CMD_PARAM_LIST, CMD_PARAM_REMOVE = 23, 24
+CMD_TRIGGER = 25
+TRIGGER = struct.Struct("<BI")
+TRIGGER_START = 1
+COMMAND_NAMES[CMD_TRIGGER] = "TRIGGER"
 LOG_SET_HEADER = struct.Struct("<IHH")
 LOG_RULE = struct.Struct("<IIHHB")
 LOG_EVENT = struct.Struct("<IIQHB")
@@ -203,7 +210,9 @@ CMD_READ, CMD_READ_VALUE, CMD_PING = 13, 14, 15
 CMD_CAPS_EXT = 29
 
 
-def parse_param_list(payload: bytes, build_id: str, profile: ChipProfile = RT1064) -> dict[int, bytes]:
+def parse_param_list(payload: bytes, build_id: str, profile=RT1064, *, target=None) -> dict[int, bytes]:
+    if target is None:
+        target = profile
     if len(payload) < 17 or payload[:16].hex() != build_id or payload[16] > 32:
         raise ProtocolError("Flash 列表构建或条目数无效")
     entries = {}
@@ -214,7 +223,7 @@ def parse_param_list(payload: bytes, build_id: str, profile: ChipProfile = RT106
         address, size = struct.unpack_from("<IB", payload, offset)
         offset += 5
         end = address + size
-        if (not profile.allows(address, size)
+        if (not target.allows(address, size)
                 or offset + size > len(payload)
                 or any(address < start + len(data) and start < end for start, data in entries.items())):
             raise ProtocolError("Flash 条目无效或重叠")

@@ -1,3 +1,146 @@
+Linux Edge 1.2.1 安装与两种接线方式
+更新于 2026-12-26
+
+一、解包和安装
+
+在目标板上准备 Python 3.11+、venv、pip。同机 C 示例额外需要 make、C11 编译器和 libc 开发头。
+以普通用户在新目录运行，保留已有配置、数据库及录制。更新前先停旧服务并做一致备份。
+
+    tar -xzf smartcar-edge-1.2.1.tar.gz
+    cd smartcar-edge-1.2.1
+    sha256sum -c SHA256SUMS.txt
+    python3 -m venv .venv
+    .venv/bin/python -m pip install ./smartcar_debug-1.2.1-py3-none-any.whl
+    .venv/bin/python -m pip check
+
+压缩包含网关 wheel、网页、电脑 Host 与三种板端配置示例、两种服务模板、协议及可编译 C 示例。
+首次安装默认从包源解析依赖。离线板需要提前准备目标 CPU 和 Python 版本可用的依赖包；
+在同架构准备机运行 pip download -d wheels ./smartcar_debug-1.2.1-py3-none-any.whl，
+将 wheels 一起复制，在目标环境使用 pip install --no-index --find-links ./wheels smartcar-debug==1.2.1。
+网关自身是纯 Python wheel，FastAPI 的 pydantic-core 等底层依赖仍需目标架构支持。
+基础安装不强制 uvloop、httptools 等加速扩展，已有这些扩展的环境仍可使用。
+
+二、无电机演示
+
+    .venv/bin/python examples/linux/run_demo.py --port 18765
+
+在同一台 Linux 机器打开 http://127.0.0.1:18765/，默认直接进入触屏面板。
+如要在无电机演示里查看下列变量、录制或调参，启动命令加 --edge-web full。
+示例在 /tmp 的专用临时目录编译和启动一个真实 C 进程，通过 Unix socket 连接临时 Edge。
+勾选 ticks、gain、trim、starts。取得本车控制权后可试改 gain，读回后释放控制权。
+发车面板上先解锁，再于 5 秒内点一次“模拟发车”，starts 只增加一次。Ctrl+C 退出并清理。
+端口占用可用 --port 0。这里没有电机操作。用 WSL 验证时应在 Linux 文件系统中运行 socket，
+不要把 socket 放到 /mnt/c 或 /mnt/d，也不需要把项目文件迁出 Windows。
+
+在“录制与文件”里，录制端丢弃和录制端缺口反映写入过程。停止并封存分段后，打开对应会话
+的“统计”或“曲线”核对采样缺口和缺样数。历史统计还会检查源序号是否连续。示例使用普通
+Linux 进程轮询，调度延迟可能跨过采样周期，Agent 会跳过错过的时刻，不会用新值补造历史。
+需要高频采样时请在目标板上测量循环耗时和抖动，按实测选择周期。
+
+三、Linux 板通过 USB CDC 或已适配的 UART 连接独立 MCU
+
+复制 deploy/linux/edge.toml.example 到自己的配置路径，改 edge_id、name、data_dir 和 serial_port。
+默认采用 RT1064 的 32 位 RAM 范围和额外 CDC 唤醒。优先使用 /dev/serial/by-id/... 固定标识，
+也支持管理员明确配置的板载串口，如 /dev/ttyS1。普通 Host 只连接识别出的唯一设备。
+其他 32 位 MCU 请按真实的 ELF e_machine 和 RAM 设置 [serial_target]。区间为左闭右开，
+端口回调仍须单独检查每次读写权限。wake_cdc=false 只跳过额外的 DTR/RTS 切换。
+UART 使用前请确认收发两端的完整性校验和电气适配。现有 USB 帧没有 UART 链路 CRC。
+如需固定固件，在 [serial_target] 加入 build_id，值为设备报告的 32 位非零小写十六进制字符串。
+已有移植工程可继续通过 SMARTCAR_PORT_PROFILE 指定生成的 gateway.json。仅在打开串口的
+进程中设置，不能与 [serial_target] 同时配置。Linux 同机程序的变量仍由它自行注册。
+
+    .venv/bin/python -m smartcar_debug --config /path/to/edge.toml --check-config
+    .venv/bin/python -m smartcar_debug --config /path/to/edge.toml --no-browser
+
+使用随包 smartcar-debug.service 时，按机器实际安装路径更新 ExecStart、User、Group、
+SupplementaryGroups 等设置。预检不会打开串口。上线后核对握手 build_id 与配套 AXF、索引、
+LOG 目录，身份不符时不可写参数。旧部署的固定路径和 ID 仅能用于辨认历史记录。
+
+四、Linux 板同时运行车控程序和 Edge
+
+1. 从 examples/linux/demo.c 开始接入，也可以用 make -C examples/linux 单独构建示例。
+   车控工程编译 examples/linux/smartcar_linux.c 和 E18/code/core/agent.c，加入两处头文件目录。
+   需要触发时所有翻译单元一致定义 AGENT_ENABLE_TRIGGER=1。构建标识是 16 字节非零值，
+   更新程序和注册表时同步更新。示例 Makefile 对参与编译的源文件、头文件和 Makefile 求指纹。
+2. 用 SC_READ_ONLY 或 SC_READ_WRITE 显式注册标量，编号 1..65535 递增且稳定，名称和指针唯一。
+   支持 U8/I8/U16/I16/U32/I32/F32/BOOL，最多登记 256 个，实际同时采样槽数以握手为准。
+   表和被指向对象须在整个会话中有效。多线程程序应在一个所有者线程中交换采样快照和命令。
+3. SmartcarLinux_Open(path, build_id, fields, count) 成功后按需注册触发回调。
+   在同一主循环定期调用 SmartcarLinux_Poll()，退出时调用 SmartcarLinux_Close()。
+   示例不创建后台线程。控制循环中只处理有界事件，动作条件和急停仍由车控应用负责。
+4. 复制 deploy/linux/local.toml.example。车控和网关使用同一普通账户。socket 放在该账户
+   拥有的 0700 目录，文件权限 0600。路径必须为绝对路径，UTF-8 长度至多 107 字节。
+   示例服务 smartcar-local.service 会用 RuntimeDirectory 创建 /run/smartcar-debug。
+   手动测试可先执行 install -d -m 700 "$HOME/.smartcar-run"，把实际绝对路径写入两个进程。
+   TOML 不会展开 $HOME。车控用相同路径调用 Open，Edge 未找到 socket 时会等待并自动重连。
+5. 同机模式只配置 local_socket，不配置 serial_port 或 [serial_target]。使用上节预检和启动命令，
+   将参数改成实际 local.toml。服务模板按 /opt/smartcar-debug/venv 和 /etc/smartcar-debug/
+   布置。系统服务与当前用户演示的 .venv 属于两套安装位置，按需选一种。
+6. 网关通过 SCL1 自动加载 EM_SMARTCAR 注册索引，前端显示注册编号。64 位 Linux 进程地址
+   不出进程，不需要 ELF 绑定，不允许 MCU Flash 参数操作。插件可独立查看 ELF 作为离线参考。
+   “断开并暂停自动连接”在网关重启后仍有效。点击“重新连接车控程序”恢复，并核对新会话。
+   同机连接不额外占用串口。需同时调试独立 MCU 时使用下一节的双设备模板。
+
+五、同一块板上的 MCU 和 Linux 程序作为两台设备
+
+复制 deploy/linux/two-devices.toml.example 到 /etc/smartcar-debug/edge.toml。
+只启用 smartcar-debug.service。它同时提供串口所需的用户组和 0700 的运行目录。
+不用再起 smartcar-local.service。共用一个进程、一个 HTTPS 端口和一套配对配置。
+
+1. 设置稳定的 edge_id、serial_port、local_socket 和 two_devices=true。给 MCU 调试用独立的
+   USB CDC 或 UART。若车控程序已经占用某个业务串口，不要让 Edge 同时打开它。
+   Linux 程序仍按第四节提供注册量。网关无需替应用转发下位机协议。
+2. 执行 --check-config 核对两个接口和端口。按下一节设置证书、可信 CA 及配对。
+   电脑 Host 输入一个地址加入一次，设备列表会显示“车辆名 · MCU”和“车辆名 · Linux”。
+   选择 MCU 后绑定对应 AXF 或 ELF。选择 Linux 时直接使用注册量。
+3. 电脑切换不关闭另一台设备。两台使用各自的会话、监听、标注、授权和录制。
+   MCU 保留 data_dir 根目录，Linux 数据保存在 data_dir/linux-device。上线前留出两份录制的空间。
+   Linux 模式曾经单独运行的项目请保留原目录备份，切换到双设备配置不会自动移动历史数据。
+4. 部署时把 panel_target 固定为 "linux" 或 "mcu"。只有它能收到本机面板的触发。
+   目标离线时不会把指令改发给另一个设备。只需一台目标的项目继续使用第三、四节的模板。
+
+六、触屏和远程连接
+
+电脑 Host 使用完整工作台。板端 edge_web="off" 关闭全部网页，适合无屏串口中转。
+edge_web="panel" 仅提供本机操作面板，浏览器打开根地址即可。需要兼容旧版完整网页时
+可显式改用 edge_web="full"。调试功能、API 和配对不依赖板端网页。
+云端模型只配置在电脑 Host，密钥留在电脑的环境变量中。板上无需安装模型或连接云端。
+
+默认 trigger_enabled=false。车控应用需在握手前注册 Agent_SetTriggerHandler，并在启动逻辑中
+自行完成联锁和执行判断。应用准备好后，在配置顶层设置 trigger_enabled=true，再按 [trigger_actions]
+列出的编号处理回调。编号 1 约定为发车。网关只向当前本机在线设备发送一次性事件。
+本机地址 /#drive 先解锁、5 秒内再点击，离线、切换设备、页面失焦或超时后需重新解锁。
+持有调参控制权时不可触发。ACK 仅表示事件已接收。未收到回执请现场确认，不会自动补发。
+发车面板会提示待核实的原设备和指令。同一标签页可通过会话存储保留提醒，凭据不写入存储。
+禁用存储时刷新会清除本页提醒。换标签页、关闭页面或重启浏览器后仍须由现场人员确认状态。
+远程 Host、配对客户端、MCP 以及反向代理均不提供远程发车入口。不要转发本机专用接口。
+浏览器解锁不代替外部急停、物理安全措施和车控应用自身校验。
+
+远程调试沿用 HTTPS、独立配对密钥和 UDP 采样，详见同目录 orangepi-deploy-checklist.md。
+仅监听 127.0.0.1 时只能本机访问。需要远程调试时，将 listen 设为实际局域网地址。
+使用内置命令启动且 edge_web="panel" 时会同时监听同端口的 IPv4 回环地址。
+证书 SAN 需同时覆盖局域网地址和回环地址，车载浏览器信任签发 CA 并打开 https://127.0.0.1:端口/#drive。
+不要在公共网络暴露服务。配对主要约束编辑，部分状态与索引查询仍允许只读访问。
+
+七、平台核验边界
+
+在装好对应交叉编译器和目标 sysroot 的构建机上，可按以下方式生成 C 示例。
+    make -C examples/linux CC=loongarch64-linux-gnu-gcc OUT=build-loongarch64
+    make -C examples/linux CC=aarch64-linux-gnu-gcc OUT=build-aarch64
+这两条命令对应 GNU 交叉工具链，实际前缀以你的工具链为准。若使用 Zig，也可传入
+CC="zig cc -target loongarch64-linux-musl" LDFLAGS=-static 。将可执行文件复制到目标机，
+使用与同机服务相同的账户和私有目录，运行 ./smartcar-demo /run/smartcar-debug/agent.sock 。
+
+Ubuntu x86_64 已运行 C 示例和 Python 网关。LoongArch64、AArch64 和 MIPS64r2 小端 N64 静态 C 程序已经交叉编译
+并用 QEMU 用户态模拟联网验证。实际龙芯 Linux 的系统依赖、串口驱动、延迟和物理屏幕仍需在目标板检查。
+龙芯 Linux 同机模式使用注册变量。若接的是独立裸机 MCU，则仍需对应的 Agent 移植与正确的 32 位地址映射。
+完整交付 ZIP 还带有 linux-demo-binaries.tar.gz。按 uname -m 和目标系统 ABI 选择可执行文件。
+loongarch64、aarch64、mips64el 三个文件分别对应以上三种架构。不同架构的程序不能混用。
+MIPS 还需确认小端、N64 ABI 和 MIPS64r2 指令集兼容性。不确定时优先在目标板本地编译。
+
+----------------------------------------------------------------------
+以下是 2026-12-16 旧部署笔记，保留供现场追溯。新安装按上文操作。
+----------------------------------------------------------------------
 香橙派 Edge 部署速查（先读完整清单）
 
 完整流程、命令和验收记录见同目录 orangepi-deploy-checklist.md。本文只记入口和当前实现；

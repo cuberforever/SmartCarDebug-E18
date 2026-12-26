@@ -639,6 +639,13 @@ class VofaTests(GatewayCase):
 
 
 class ReconnectTests(GatewayCase):
+    def test_reconnect_requires_a_bounded_object_when_a_body_is_present(self):
+        for path in ("/api/v1/managed/recover", f"/api/v1/devices/{self.device_id}/reconnect"):
+            for body in (b"[]", b"null", b'{"session_id":{}}', b'{"'):
+                with self.subTest(path=path, body=body):
+                    self.assertEqual(self.client.post(path, content=body).status_code, 422)
+            self.assertEqual(self.client.post(path, content=b" " * 32769).status_code, 413)
+
     def test_unknown_device_is_404(self):
         response = self.client.post("/api/v1/devices/nope/reconnect", json={})
         self.assertEqual(response.status_code, 404, response.text)
@@ -710,6 +717,9 @@ class ReconnectTests(GatewayCase):
             "POST schemes/import": {"import_report": {"unmatched": {}}},
         })
         self.bench.add_device("edge-fake", "edge-fake", remote)
+        stale = self.client.post("/api/v1/devices/edge-fake/reconnect", json={"session_id": "expired"})
+        self.assertEqual(stale.status_code, 409)
+        self.assertFalse(remote.calls)
         response = self.client.post("/api/v1/devices/edge-fake/reconnect", json={})
         self.assertEqual(response.status_code, 200, response.text)
         body = response.json()

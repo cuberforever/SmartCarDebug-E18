@@ -18,11 +18,10 @@ Design constraints (see ``docs/PC端历史同步设计.md``):
 * Every history query carries the Edge-facing ``device_id``.  The id is *not*
   the Host-local ``edge-...`` workspace key; use :func:`resolve_device_id` to
   read the Edge ``/api/v1/workspace`` snapshot when in doubt.
-* Target the Edge directly for a full archive.  The Host console currently
-  proxies ``/api/v1/history/*`` to its Edge but serves
-  ``/api/v1/recordings/{filename}`` only from its own local recorder folder;
-  it does not proxy remote recording downloads.  A Host may still be used as
-  the target for its own locally recorded history (normally loopback-only).
+* A Host archive targets its selected Edge directly. The Linux profile on
+  a two-device board uses the fixed same-origin /targets/linux prefix for
+  both history queries and MCAP files. The Host download route can also
+  proxy an individual recording when given the Host-facing device_id.
 * Redirects and environment HTTP proxies are disabled, so a token cannot be
   forwarded to another host.
 * Downloads are written to ``<name>.part``, optionally resumed with ``Range``
@@ -540,9 +539,9 @@ class _Http:
             raise HistorySyncConfigError("base_url 不能包含用户名或密码")
         if not parsed.hostname:
             raise HistorySyncConfigError("base_url 缺少主机名")
-        if parsed.path not in ("", "/") or parsed.query or parsed.fragment:
+        if parsed.path not in ("", "/", "/targets/linux", "/targets/linux/") or parsed.query or parsed.fragment:
             raise HistorySyncConfigError(
-                "base_url 只填写到端口（例如 https://edge.local:8765），不要带 /api/v1、查询或片段")
+                "base_url 只填写到端口或同板 Linux 目标 /targets/linux，不要带 /api/v1、查询或片段")
         if parsed.scheme == "http":
             if not _is_loopback_host(parsed.hostname):
                 raise HistorySyncConfigError("HTTP 仅允许用于本机回环预览；远程 Edge 必须使用 HTTPS")

@@ -1,0 +1,125 @@
+/* Logs */
+#logs { flex: 1; display: grid; grid-template-columns: clamp(365px,32vw,550px) minmax(0,1fr); }
+.log-config { display: flex; flex-direction: column; gap: 12px; background: var(--panel); border-right: 1px solid var(--line); padding: var(--gutter); }
+#logs h2, .site-title h3 { margin-right: auto; }
+.log-config .panel-heading { margin: 0; }
+.log-group-tools, .log-rate { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.log-group-tools label, .log-rate label, #logs .terminal label { display: flex; align-items: center; gap: 5px; }
+.log-group-tools label[for=log-group] { flex: 1 1 115px; white-space: nowrap; }
+#log-group { flex: 1; }
+.log-group-tools button, .log-config button { padding: 3px 6px; font-size: 12px; }
+.log-rate input[type=number] { width: 75px; }
+.log-rate button { margin-left: auto; }
+#log-sites { max-height: 46vh; overflow: auto; }
+.site-title { border-top: 1px solid var(--line); padding-top: 14px; }
+.site-membership, .log-site { display: flex; gap: 8px; align-items: center; }
+.site-membership { flex-wrap: wrap; padding-block: 8px; border-top: 1px solid var(--line); }
+.log-site { flex: 1 1 140px; align-items: start; cursor: pointer; color: var(--ink); }
+.log-site input { margin-top: 3px; }
+.log-site-text { min-width: 0; overflow-wrap: anywhere; line-height: 1.6; }
+.log-badge { display: inline-block; margin-left: 6px; color: var(--ok); }
+.log-badge.temp { color: var(--primary); }
+.log-badge.disabled { color: var(--muted); }
+#log-status, #log-active, #log-feedback { font-size: 12px; overflow-wrap: anywhere; }
+#log-status, #log-active { color: var(--muted); }
+.file-pick { position: relative; overflow: hidden; cursor: pointer; }
+.file-pick input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; }
+.file-pick:has(input:disabled) { opacity: .55; cursor: not-allowed; }
+.file-pick input:disabled { cursor: not-allowed; }
+#logs .terminal { display: flex; flex-direction: column; }
+#logs .terminal .panel-heading, #log-active { margin: 0; padding: 12px var(--gutter); }
+#log-filter { width: min(190px,100%); margin-left: auto; }
+#log-output { flex: 1 1 0; min-height: 46vh; max-height: 76vh; background: var(--paper); color: var(--ink); border-block: 1px solid var(--line); }
+#log-output > div { display: grid; grid-template-columns: 12ch minmax(14ch,24%) minmax(0,1fr); gap: 14px; }
+#log-output > div:hover { background: var(--panel); }
+#log-output .time { color: var(--muted); }
+#log-output .source { color: #366394; }
+#log-output .warn { color: var(--warning); }
+#log-output .err { color: var(--danger); }
+
+/* Flash and recordings */
+#flash, #records { padding: var(--gutter); }
+#flash-build { display: inline-block; margin-left: 8px; }
+#flash-query { width: min(320px,100%); margin-left: auto; }
+.flash-grid { display: grid; grid-template-columns: minmax(166px,1.5fr) 1fr 1fr 1.25fr 1.5fr; gap: 14px; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+.flash-head, .history-table th { background: var(--panel); color: var(--muted); font-size: 12px; }
+.flash-head span:last-child { text-align: right; }
+.ledger-row:hover { background: var(--panel); }
+.flash-identity summary, .flash-number { font: 600 14px var(--mono); }
+.flash-grid small { display: block; margin-top: 5px; }
+.flash-chip { font-size: 13px; color: var(--ok); }
+.flash-chip.caution { color: var(--warning); }
+.flash-actions { justify-content: flex-end; }
+#storage-info, .recorder { display: grid; gap: 8px; padding-bottom: 16px; margin-bottom: 16px; border-bottom: 1px solid var(--line); }
+#storage-info progress { width: 100%; height: 8px; accent-color: var(--ink); }
+#storage-info .history-data { flex-basis: 100%; }
+.recorder .panel-heading { margin: 0; }
+#record-metrics { gap: 14px; }
+.split { display: grid; grid-template-columns: minmax(0,2fr) minmax(0,3fr); gap: 26px; }
+.session-button { width: 100%; text-align: left; display: grid; justify-content: stretch; gap: 4px; padding: 12px; margin-bottom: 5px; overflow-wrap: anywhere; }
+.past-recording { border-style: dashed; color: var(--muted); }
+.session-button[aria-current=true], .history-tabs button:disabled { border-color: var(--signal); opacity: 1; background: var(--tint); }
+.file-line { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.file-line strong { flex: 1; }
+.file-exports, .pager, #session-files, .history-table { margin-block: 12px; }
+.history-subheading { margin: 18px 0 9px; }
+.history-chart { display: block; width: 100%; background: var(--panel); margin: 8px 0 20px; }
+.history-table, .history-data { overflow: auto; max-height: 24rem; }
+.history-table table { border-collapse: collapse; width: 100%; font-size: 13px; text-align: left; }
+.history-table td, .history-table th { padding: 10px; border-bottom: 1px solid var(--line); min-width: 5em; }
+.history-table th { position: sticky; top: 0; white-space: nowrap; }
+.history-data, .archive-options pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.archive-options { min-width: 0; max-width: 100%; }
+
+/* Modal tools */
+dialog { max-width: 95vw; max-height: 92dvh; padding: 20px; border: 1px solid var(--border); border-radius: 7px; background: var(--paper); color: inherit; box-shadow: 0 16px 64px #1b1d1924; overflow-wrap: anywhere; }
+dialog::backdrop { background: #191b175c; }
+#mcp-guide { width: 520px; line-height: 1.8; }
+#mcp-guide p, #mcp-guide h3 { margin-top: .7rem; }
+.membership-picker { width: 380px; }
+.membership-picker .check { display: flex; gap: 8px; padding: 7px 0; }
+.membership-picker .row { justify-content: flex-end; margin-top: 14px; }
+#file-manager { width: 660px; }
+#file-manager > .empty { margin-bottom: 10px; }
+#managed-files { max-height: 55vh; margin-top: 12px; overflow: auto; }
+.managed-file { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.managed-file label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.managed-file strong { color: var(--ink); font-size: 13px; }
+.managed-file small { display: block; margin-top: 3px; }
+.managed-file button { flex: none; }
+#wave-dialog { width: min(1080px,96vw); }
+.wave-panel > .row { margin-bottom: 12px; }
+.wave-panel h2 { margin-right: auto; }
+.scope-display {
+  position: relative; height: clamp(260px, 55dvh, 750px); overflow: hidden; border: 1px solid var(--line);
+  background-image: linear-gradient(var(--inset) 1px,transparent 1px),linear-gradient(90deg,var(--inset) 1px,transparent 1px);
+  background-size: 10% 12.5%;
+}
+#wave { display: block; width: 100%; height: 100%; }
+#wave-empty { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; color: var(--muted); }
+#legend { margin-block: 8px; display: flex; flex-wrap: wrap; gap: 6px; }
+#legend button { overflow-wrap: anywhere; }
+#legend button::before { content: ""; width: 14px; height: 3px; background: var(--trace); }
+#image-time, #cursor { font: 12px var(--mono); }
+#image { width: min(376px,100%); display: block; margin-top: 8px; image-rendering: pixelated; }
+
+@media (max-width: 880px) {
+  #logs, .split { display: flex; flex-direction: column; }
+  .log-config { border: 0; border-bottom: 1px solid var(--line); }
+  #log-output { flex: none; height: 55dvh; }
+  .flash-head { display: none; }
+  .ledger-row { grid-template-columns: repeat(2,minmax(0,1fr)); padding-inline: 0; }
+  .ledger-row > div, .flash-status { grid-column: 1 / -1; }
+  .flash-actions { justify-content: start; }
+  .flash-number::before { font: 12px system-ui; color: var(--muted); display: block; margin-bottom: 4px; }
+  .flash-number:nth-child(2)::before { content: "RAM 最新值"; }
+  .flash-number:nth-child(3)::before { content: "Flash 保存值"; }
+}
+@media (max-width: 640px) {
+  #log-filter { margin-left: 0; }
+  #log-output > div { grid-template-columns: 11ch minmax(0,1fr); gap: 0 8px; }
+  #log-output .message { grid-column: 1 / -1; }
+  #flash-query { width: 100%; }
+  dialog { padding: 14px; }
+  .managed-file { flex-wrap: wrap; }
+}

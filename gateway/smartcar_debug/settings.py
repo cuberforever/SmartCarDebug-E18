@@ -1,7 +1,11 @@
 from dataclasses import dataclass, field
 import math
 from pathlib import Path
+import os
 import tomllib
+
+from .target import RT1064, SerialTarget
+from .annotation_model import ModelSettings
 
 
 _RETENTION_TABLE_KEYS = {
@@ -60,10 +64,73 @@ class Settings:
     archive_required: bool = False
     watch_elf: str = ""
     config_path: str = ""
+    # Exactly one managed transport per Edge. A native application exports
+    # registered variables over a local socket, never process memory addresses.
+    local_socket: str = ""
+    serial_target: SerialTarget = RT1064
+    trigger_enabled: bool = False
+    trigger_actions: dict[str, str] = field(default_factory=lambda: {"1": "发车"})
+    annotation_ai: ModelSettings | None = None
+    edge_web: str = "panel"
+    two_devices: bool = False
+    panel_target: str = "auto"
+
+    @property
+    def display_target(self):
+        if self.panel_target != "auto":
+            return self.panel_target
+        return "linux" if self.local_socket else "mcu"
+
+    @property
+    def web_ui(self):
+        return self.edge_web if self.mode == "edge" else "full"
+
+    @property
+    def managed_device(self) -> bool:
+        return self.mode == "edge" and not self.demo and bool(self.serial_port or self.local_socket)
 
     def __post_init__(self):
+        if self.annotation_ai is None:
+            # A board may inherit the same login environment as development
+            # tools. Only the computer Host consumes cloud configuration.
+            model = ModelSettings.from_env() if self.mode == "host" else ModelSettings()
+            object.__setattr__(self, "annotation_ai", model)
+        if self.edge_web not in ("panel", "off", "full"):
+            raise ValueError("edge_web 应为 panel、off 或 full")
+        if type(self.two_devices) is not bool or self.panel_target not in ("auto", "linux", "mcu"):
+            raise ValueError("two_devices 需要布尔值，panel_target 应为 auto、linux 或 mcu")
+        if self.two_devices:
+            if (self.mode != "edge" or self.demo or not self.serial_port or not self.local_socket
+                    or not isinstance(self.edge_id, str) or not 1 <= len(self.edge_id.strip()) <= 112):
+                raise ValueError("双设备 Edge 需要稳定的 edge_id、独立 serial_port 和 local_socket")
+        elif self.panel_target != "auto" and self.panel_target != ("linux" if self.local_socket else "mcu"):
+            raise ValueError("panel_target 必须指向本机已配置的设备")
+        if not isinstance(self.annotation_ai, ModelSettings):
+            raise ValueError("annotation_ai 需要有效的模型配置")
+        if self.mode == "edge" and self.annotation_ai.enabled:
+            raise ValueError("请在电脑 Host 的 [annotation_ai] 配置云端标注，Edge 仅保存标注结果")
         if self.mode not in {"host", "edge"}:
             raise ValueError("无效的网关角色")
+        if not isinstance(self.local_socket, str):
+            raise ValueError("local_socket 必须是 Unix socket 绝对路径")
+        if not isinstance(self.serial_target, SerialTarget):
+            raise ValueError("serial_target 需要有效的目标内存配置")
+        if self.local_socket:
+            if self.mode != "edge" or self.demo or self.serial_port and not self.two_devices:
+                raise ValueError("local_socket 只适用于非演示 Edge，且不能同时配置 serial_port")
+            if (not self.local_socket.startswith("/") or "\0" in self.local_socket
+                    or len(self.local_socket.encode("utf-8")) > 107):
+                raise ValueError("local_socket 需要不超过 107 字节的 Unix 绝对路径")
+        if type(self.trigger_enabled) is not bool:
+            raise ValueError("trigger_enabled 必须是布尔值")
+        if not isinstance(self.trigger_actions, dict) or not 1 <= len(self.trigger_actions) <= 16:
+            raise ValueError("trigger_actions 必须为 1 至 16 个指令的表")
+        for key, label in self.trigger_actions.items():
+            if (not isinstance(key, str) or not key.isascii() or not key.isdecimal()
+                    or key.startswith("0") or len(key) > 3 or int(key) > 255
+                    or not isinstance(label, str) or not 1 <= len(label.strip()) <= 32
+                    or not label.isprintable()):
+                raise ValueError("trigger_actions 需要 1 至 255 的指令编号和 1 至 32 个可显示字符的名称")
         if self.mode == "host" and self.listen not in {"127.0.0.1", "::1"}:
             raise ValueError("Host 只能监听回环地址")
         if (not self.demo and self.mode == "edge" and self.listen not in {"127.0.0.1", "::1"}
@@ -102,6 +169,14 @@ class Settings:
         if path:
             with Path(path).open("rb") as stream:
                 config = tomllib.load(stream)
+            if "annotation_ai" in config:
+                config["annotation_ai"] = ModelSettings.from_config(config["annotation_ai"])
+            if "serial_target" in config:
+                if "SMARTCAR_PORT_PROFILE" in os.environ:
+                    raise ValueError("请在 SMARTCAR_PORT_PROFILE 与 [serial_target] 中只指定一种芯片配置")
+                if config.get("local_socket") and not config.get("two_devices"):
+                    raise ValueError("同机模式不使用 serial_target，变量由车控程序注册")
+                config["serial_target"] = SerialTarget.from_config(config["serial_target"])
             table = config.pop("retention", None)
             if table is not None:
                 if not isinstance(table, dict):

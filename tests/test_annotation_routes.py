@@ -701,12 +701,15 @@ class ListAndSearchHttpTests(AnnotationHttpCase):
             })
 
         def writer():
-            for index in range(40):
-                self.annotations.upsert({
-                    "build_id": f"live-{index:03d}", "var_key": key,
-                    "display_name": f"并发 {index}",
-                })
-                time.sleep(0.001)
+            try:
+                for index in range(40):
+                    self.annotations.upsert({
+                        "build_id": f"live-{index:03d}", "var_key": key,
+                        "display_name": f"并发 {index}",
+                    })
+                    time.sleep(0.001)
+            finally:
+                self.annotations.close()
 
         observed = []
         with ThreadPoolExecutor(max_workers=1) as pool:
@@ -784,6 +787,7 @@ class ListAndSearchHttpTests(AnnotationHttpCase):
             except Exception as exc:  # pragma: no cover - surfaced below
                 errors.append(exc)
             finally:
+                self.annotations.close()
                 stop.set()
 
         stop = threading.Event()
@@ -2496,6 +2500,32 @@ class ActorFailClosedTests(AnnotationHttpCase):
 # ---------------------------------------------------------------------------
 
 class ErrorMappingAndInjectionTests(AnnotationHttpCase):
+    def test_worker_releases_companion_on_success_and_failure(self):
+        service = self.annotations
+        close = service.close
+        calls = []
+
+        def tracked_close():
+            companion = getattr(service._local, "connection", None)
+            close()
+            calls.append((threading.get_ident(), companion, service._local.connection))
+
+        def failed_read(*args, **kwargs):
+            service._conn()
+            raise sqlite3.OperationalError("database is locked")
+
+        with swapped(service, "close", tracked_close):
+            self.assertEqual(self.client.get(DEFAULT_PREFIX).status_code, 200)
+            with swapped(service, "search", failed_read):
+                self.assertEqual(self.client.get(DEFAULT_PREFIX).status_code, 503)
+        self.assertEqual(len(calls), 2)
+        for owner, companion, after in calls:
+            self.assertNotEqual(owner, threading.get_ident())
+            self.assertIsInstance(companion, sqlite3.Connection)
+            self.assertIsNone(after)
+        self.assertIs(service._conn(), self.store.db)
+        self.assertEqual(self.count(TABLE), 0)
+
     def test_busy_sqlite_error_maps_to_503(self):
         def busy(*args, **kwargs):
             raise sqlite3.OperationalError("database is locked")

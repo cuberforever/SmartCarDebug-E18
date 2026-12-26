@@ -4,10 +4,11 @@
  * This is an optional, self-contained module.  It talks to the gateway's
  * /api/v1/annotations HTTP router, reuses the workbench's pairing token
  * (sessionStorage "smartcarPair"), and never imports a framework or build
- * tool.  The only coupling with workbench.js is two window events:
+ * tool. The browser sends selection and device context through window events:
  *
- *   smartcar:variable-selected  {variable, build_id, index_digest, reveal}
+ *   smartcar:variable-selected  {variable, build_id, index_digest, reveal, owner}
  *   smartcar:variable-selection-cleared  {reason}
+ *   smartcar:annotation-context-changed {owner}
  *
  * Design rules (see docs/变量标注前端接入.md):
  *  - the server is authoritative: expected_revision is always sent, no
@@ -15,7 +16,7 @@
  *  - force=true is only sent after the user confirmed a window.confirm
  *    dialog that shows the server's explanation (or, for AI candidates,
  *    after the user explicitly confirmed overwriting a protected record);
- *  - AI candidates are shown as "未保存" and only persisted by an explicit
+ *  - Local rule candidates are shown as "未保存" and only persisted by an explicit
  *    "采纳并保存" click (provenance="code-ai" + candidate confidence);
  *  - a missing/unreachable annotation API degrades to a friendly message
  *    without touching the rest of the workbench;
@@ -36,6 +37,8 @@
 
   const els = {};
   let probePromise = null;
+  let owner = null;
+  const drafts = new Map();
 
   const state = {
     target: null,              // {variable, buildId, varKey, indexDigest}
@@ -96,6 +99,7 @@
     if (typeof variable.key !== "string" || !variable.key.trim()) return null;
     if (typeof variable.name !== "string" || !variable.name.trim()) return null;
     return {
+      owner: detail.owner || owner,
       variable: {
         key: variable.key.trim(),
         name: variable.name,
@@ -162,14 +166,14 @@
     if (!res.json) return `变量标注接口返回异常（HTTP ${res.status}），当前无法使用标注功能。`;
     if (res.status === 404) return "当前网关未启用变量标注功能（接口不存在）。";
     if (res.status === 401 || res.status === 403) {
-      return "当前页面没有变量标注权限，请从本机工作台连接香橙派后重试。";
+      return "当前页面没有变量标注权限，请从本机工作台连接车端网关后重试。";
     }
     if (res.status === 503) return `标注库繁忙，请稍后重试：${res.detail || "服务暂时不可用"}`;
     return `变量标注服务暂不可用：${res.detail || `HTTP ${res.status}`}`;
   }
 
   async function apiRequest(path, {method = "GET", body, timeoutMs = 20000} = {}) {
-    const headers = {Accept: "application/json"};
+    const headers = {Accept: "application/json", ...owner?.headers};
     let payload;
     if (body !== undefined) {
       headers["Content-Type"] = "application/json";
@@ -240,7 +244,9 @@
   // ---------------------------------------------------------------------
 
   async function probe() {
+    const context = owner;
     const res = await apiRequest("?limit=1", {timeoutMs: 8000});
+    if (context !== owner) return false;
     if (res.ok && res.json && res.data && Array.isArray(res.data.items)) {
       state.available = true;
       state.unavailableReason = "";
@@ -256,7 +262,8 @@
     // ...) re-probe so the panel can recover without a page reload.
     if (state.available === true) return true;
     if (!probePromise) {
-      probePromise = probe().finally(() => { probePromise = null; });
+      const pending = probe().finally(() => { if (probePromise === pending) probePromise = null; });
+      probePromise = pending;
     }
     return probePromise;
   }
@@ -709,13 +716,14 @@
     const target = state.target;
     if (target) {
       const variable = target.variable;
-      els.target.textContent = `${variable.name} · ${variable.file || "未知文件"}:${variable.line ?? "?"} · ` +
+      els.target.textContent = (target.owner?.name ? target.owner.name + " · " : "") +
+        `${variable.name} · ${variable.file || "未知文件"}:${variable.line ?? "?"} · ` +
         `${variable.type_name || "未知类型"}`;
       els.build.hidden = false;
       els.build.textContent = target.buildId ? `构建 ${target.buildId}` : "缺少构建标识 build_id";
       els.build.classList.toggle("missing", !target.buildId);
       els.build.title = target.buildId
-        ? "当前所选索引的构建标识；标注按 build_id 隔离保存"
+        ? "当前设备与所选索引的构建标识"
         : "当前索引没有 build_id，无法定位归属构建";
     } else {
       els.target.textContent = "在上方变量列表中点击「标注」选择变量。";
@@ -760,6 +768,7 @@
     els.delete.disabled = blocked || missingBuild || !loaded;
     els.delete.textContent = state.busyKind === "delete" ? "删除中…" : "删除标注";
 
+    $("ai-single").disabled = blocked || missingBuild || !loaded;
     els.suggest.disabled = blocked || state.aiBusy || missingBuild || !loaded;
     els.suggest.textContent = state.aiBusy ? "生成中…" : "生成候选";
     els.source.disabled = state.aiBusy || state.loading;
@@ -856,6 +865,7 @@
       ? {kind: "info", text: `已加载当前标注（r${result.record.revision}）。`}
       : {kind: "info", text: "该变量在此构建下尚无标注，可填写后点击「保存标注」创建。"};
     state.baseline = fillForm(result.record);
+    restoreDraft(target);
     notifyAnnotationChanged(target, result.record, {refresh: false});
     render();
   }
@@ -913,10 +923,11 @@
   // (search + symbol/watch display) updates immediately.  Mutations also ask
   // it to reconcile with the server; read-only loads only update the cache.
   function notifyAnnotationChanged(target, annotation, {refresh = true} = {}) {
-    if (!target || !target.buildId || !target.varKey) return;
+    if (!target || !target.buildId || !target.varKey || target !== state.target || target.owner !== owner) return;
     try {
       window.dispatchEvent(new CustomEvent("smartcar:annotation-changed", {
         detail: {
+          owner:target.owner,
           build_id: target.buildId,
           var_key: target.varKey,
           annotation: annotation && typeof annotation === "object" && !Array.isArray(annotation) ? annotation : null,
@@ -931,6 +942,53 @@
   // ---------------------------------------------------------------------
   // Unsaved-edit protection when the workbench switches target/build
   // ---------------------------------------------------------------------
+
+  // An external selection change cannot be vetoed. Keep unfinished form
+  // fields in this tab only. Never cache model snippets, credentials or a
+  // previous target's revision as authority for a future write.
+  function draftId(target) {
+    return JSON.stringify([target.owner?.identity,target.buildId,target.indexDigest,target.varKey]);
+  }
+
+  function onContextChanged(event) {
+    const previous = state.target;
+    if (previous && (isDirtyForSwitch() || state.conflict)) {
+      drafts.set(draftId(previous), {
+        identity:previous.owner?.identity, buildId:previous.buildId, digest:previous.indexDigest,
+        key:previous.varKey, name:previous.variable.name, revision:state.current?.revision ?? null,
+        form:snapshotForm(),
+      });
+      event.detail.savedDraft = "已在本标签页保留「" + previous.variable.name + "」的标注草稿。切回原设备和会话可继续编辑。";
+    }
+    owner = event.detail.owner;
+    state.available = null;
+    state.unavailableReason = "";
+    probePromise = null;
+    onSelectionCleared();
+  }
+
+  function restoreDraft(target) {
+    const key = draftId(target), draft = drafts.get(key);
+    if (!draft) return;
+    const [name,description,unit,min,max,tags,rows] = JSON.parse(draft.form);
+    els.displayName.value = name;
+    els.description.value = description;
+    els.unit.value = unit;
+    els.rangeMin.value = min;
+    els.rangeMax.value = max;
+    els.tags.value = tags;
+    els.enumRows.replaceChildren();
+    for (const [raw,label] of rows) appendEnumRow(raw,label);
+    syncEnumEmpty();
+    drafts.delete(key);
+    if (draft.revision !== (state.current?.revision ?? null)) {
+      state.conflict = {latest:state.current,detail:"离开期间此变量的标注已改变",action:"恢复草稿"};
+      state.status = {kind:"warning",text:"已恢复本标签页的标注草稿，请对照最新修订确认后再保存。"};
+    } else {
+      state.status = {kind:"info",text:"已恢复本设备的标注草稿，尚未保存。"};
+    }
+    window.dispatchEvent(new CustomEvent("smartcar:annotation-drafts-updated"));
+  }
 
   function setExpanded(expanded) {
     els.content.hidden = !expanded;
@@ -1046,6 +1104,7 @@
         copied = false;
       }
     }
+    if (state.target !== target) return;
     state.status = copied
       ? {kind: "success", text: "已复制本地内容（JSON）到剪贴板。"}
       : {kind: "error", text: "复制失败：浏览器未允许访问剪贴板；可手动选择表单内容复制。"};
@@ -1187,9 +1246,11 @@
   // Actions: selection, reload, save, delete, AI suggest / accept
   // ---------------------------------------------------------------------
 
-  function onVariableSelected(event) {
+  async function onVariableSelected(event) {
     const target = targetFromEvent(event && event.detail);
     if (!target) return;
+    if (target.owner && owner && target.owner !== owner) return;
+    if (target.owner && !owner) owner = target.owner;
     state.target = target;
     state.loaded = false;
     state.loading = false;
@@ -1211,15 +1272,12 @@
     state.baseline = fillForm(null);
     els.panel.hidden = false;
     render();
-    if (!event.detail || event.detail.reveal !== false) {
-      setExpanded(true);
-      try {
-        els.panel.scrollIntoView({behavior: "smooth", block: "start"});
-      } catch {
-        try { els.panel.scrollIntoView(); } catch { /* ignore */ }
-      }
-    }
-    void loadCurrentTarget(target);
+    const reveal = event.detail?.reveal !== false;
+    if (reveal) setExpanded(true);
+    await loadCurrentTarget(target);
+    // The editor has no height until its fields (or the load error) are visible.
+    if (!reveal || state.target !== target || els.content.hidden || !els.panel.getClientRects().length) return;
+    els.panel.scrollIntoView({block: "start"});
   }
 
   function onSelectionCleared() {
@@ -1675,14 +1733,49 @@
     });
   }
 
+  // Model jobs share only editor identity and protection state. Never expose
+  // field contents or include text pasted into the local-rules editor.
+  function reportEditing(event) {
+    const detail = event.detail;
+    if (detail?.owner !== owner) return;
+    for (const draft of drafts.values()) {
+      if (draft.identity !== owner?.identity || draft.buildId !== detail.buildId) continue;
+      detail.keys?.add(draft.key);
+      if (draft.digest === detail.digest) detail.drafts?.push({key:draft.key,name:draft.name});
+    }
+    if (!detail.keys || !state.target || detail.buildId !== state.target.buildId) return;
+    if (isDirtyForSwitch() || state.busy || state.conflict) detail.keys.add(state.target.varKey);
+  }
+
+  function onBatchSaved(event) {
+    const target = state.target;
+    if (!target || event.detail?.owner !== owner || event.detail?.buildId !== target.buildId ||
+        target.indexDigest !== event.detail.digest || !state.loaded || state.busy ||
+        state.loading || isDirtyForSwitch() || state.conflict) return;
+    const annotation = event.detail.lookup(target.varKey);
+    if ((annotation?.revision ?? null) === (state.current?.revision ?? null)) return;
+    // Keep a clean editor in sync without reading each variable individually.
+    state.current = annotation;
+    state.baseline = fillForm(annotation);
+    state.candidates = [];
+    state.candidatesMeta = null;
+    state.aiStatus = {kind:"", text:""};
+    state.status = {kind:"info", text:annotation ? "已同步最新标注。" : "此变量当前没有标注。"};
+    render();
+    void refreshRevisions(target);
+  }
+
   function bindEvents() {
     window.addEventListener("beforeunload", (event) => {
-      if (!isDirtyForSwitch()) return;
+      if (!isDirtyForSwitch() && !drafts.size) return;
       event.preventDefault();
       event.returnValue = true;
     });
     els.toggle.addEventListener("click", () => setExpanded(els.content.hidden));
     try { if (sessionStorage.getItem("smartcar.ui.annotationsCollapsed") === "true") setExpanded(false); } catch {}
+    window.addEventListener("smartcar:annotation-editor-check", reportEditing);
+    window.addEventListener("smartcar:annotation-context-changed", onContextChanged);
+    window.addEventListener("smartcar:annotation-batch-updated", onBatchSaved);
     els.form.addEventListener("submit", onSave);
     els.form.addEventListener("input", renderDirty);
     els.form.addEventListener("change", renderDirty);

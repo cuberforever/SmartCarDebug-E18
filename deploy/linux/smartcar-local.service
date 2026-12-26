@@ -1,0 +1,22 @@
+[Unit]
+Description=SmartCar workbench for a same-board Linux application
+After=local-fs.target
+
+[Service]
+Type=simple
+User=smartcar
+Group=smartcar
+RuntimeDirectory=smartcar-debug
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+StateDirectory=smartcar-debug
+StateDirectoryMode=0700
+ExecStart=/opt/smartcar-debug/venv/bin/python -m smartcar_debug --config /etc/smartcar-debug/local.toml --no-browser
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+PrivateTmp=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

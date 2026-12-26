@@ -265,7 +265,7 @@ class WiringAndHealthTests(HostGatewayCase):
         self.assertEqual(payload["capabilities"], [
             "indexes", "mock", "workbench", "workspace", "schemes", "groups", "demand",
             "flash_records", "flash_boot_list", "scheme_export", "scheme_import", "reconnect",
-            "vofa_selection", "managed_recover", "log_groups", "annotations",
+            "vofa_selection", "managed_recover", "log_groups", "annotations", "triggers", "annotation_ai",
         ])
         for field in ("service", "api_version", "instance_id", "mode", "edge_id", "name",
                       "demo", "parses", "paired", "mcu_handshake", "watch_schemes",

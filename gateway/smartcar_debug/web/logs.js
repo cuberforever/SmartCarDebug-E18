@@ -15,12 +15,13 @@ export function setupLogs({client, snapshot, accept, visible, editSite}) {
   let refreshing = false, lastRenew = 0, lastHiddenPoll = 0, pendingOps = 0, queue = Promise.resolve(), generation = 0;
 
   async function request(path, data) {
-    const key = sessionStorage.getItem("smartcarPair");
+    let key;
+    try { key = sessionStorage.getItem("smartcarPair"); } catch { /* Local kiosk without storage. */ }
     const headers = key ? {Authorization:`Bearer ${key}`} : {};
     if (data) headers["Content-Type"] = "application/json";
     const response = await fetch(`./api/v1/${path}`, {headers, method:data ? "POST" : "GET",
       body:data ? JSON.stringify(data) : undefined, signal:AbortSignal.timeout(4000)});
-    if (response.status === 403) throw new Error("当前页面没有日志权限，请从本机工作台连接香橙派后查看");
+    if (response.status === 403) throw new Error("当前页面没有日志权限，请从本机工作台连接车端网关后查看");
     if (response.status === 404) throw new Error("当前网关未启用日志服务");
     const json = await response.json().catch(() => ({}));
     if (response.status === 409) {
@@ -293,7 +294,7 @@ export function setupLogs({client, snapshot, accept, visible, editSite}) {
       (view.sites || []).map(site => [site.id, stable(site), site.source, site.line, site.format]),
       [...tempIds].sort((a, b) => a - b),
       view.group_sites || [], (view.groups || []).map(g => [g.id, g.name, g.enabled, g.log_sites]),
-      view.rules || [], groups.map(g=>g.id),view.online,view.supported,
+      view.persistent || [], view.rules || [], groups.map(g=>g.id),view.online,view.supported,
     ]);
     if (id !== renderedSites || nextSitesSignature !== sitesSignature) {
       renderedSites = id;
@@ -310,7 +311,7 @@ export function setupLogs({client, snapshot, accept, visible, editSite}) {
         checkbox.dataset.key = key || "";
         checkbox.checked = tempIds.has(site.id);
         checkbox.disabled = !view.online || !view.supported || !key;
-        checkbox.title="临时监听，reset 后清除";
+        checkbox.title="临时监听，设备复位后清除";
         const text = document.createElement("span");
         text.className = "log-site-text";
         text.append(`${site.source}:${site.line}  ${site.format}`);
@@ -368,7 +369,7 @@ export function setupLogs({client, snapshot, accept, visible, editSite}) {
 
     const status = view.error || (!view.online ? "设备离线" : !view.supported ? "当前固件未启用 LOG" :
       !(view.sites || []).length ? "导入与该车辆当前 AXF 匹配的日志目录" :
-      `${view.sites.length} 个调用点 · 勾选临时监听，reset 后清除 · 分组可多选`);
+      `${view.sites.length} 个调用点 · 勾选临时监听，设备复位后清除 · 分组可多选`);
     node("log-status").textContent = status;
     node("log-active").textContent = `已生效 ${(view.active || []).length} · 手动 ${(view.temporary || []).length} · 分组 ${(view.group_sites || []).length} · 合并 ${view.merged?.count ?? "—"}` +
       (view.active_scheme ? ` · 当前方案 ${view.active_scheme}` : "") +

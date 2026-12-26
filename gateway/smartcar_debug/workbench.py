@@ -3,194 +3,35 @@
 from __future__ import annotations
 
 import asyncio
-from collections import OrderedDict, defaultdict, deque
+from collections import OrderedDict, defaultdict
 import copy
-from dataclasses import asdict
-import inspect
 import math
 import re
 import struct
 import time
 
-from .index import Variable, digest
+from .index import digest
 from .flash_records import FlashRecords
 from .history import History
-from .mock import MockTransport
 from .remote import EdgeStreams, RemoteTransport
 from .recording import Recorder
 from . import schemes as scheme_util
-from .serial_device import SerialTransport, ports
+from .schemes import SCHEME_ACTIONS, SCHEME_SECTIONS, Conflict
+from .serial_device import SerialTransport, ports, resolve_port
+from .device import Device
+from .event_stream import Client as Client  # Original public import path.
+from .local_device import LocalSocketTransport
+from .target import RT1064
 from .agent_protocol import FEATURE_PARAM_FLASH, FEATURE_PARAM_LIST
 from .vofa import VofaOutput
 
 
 TEMPORARY_WATCH_TTL = 15
 TEMPORARY_WATCH_ACTIONS = ("watch_temporary", "watch_renew")
-SCHEME_SECTIONS = ("watch", "plots", "favorites")
-SCHEME_ACTIONS = ("scheme_save", "scheme_create", "scheme_copy", "scheme_rename",
-                  "scheme_load", "scheme_delete")
 # One device holds at most this many subscription groups across *all* build
 # ids.  groups_apply/_set_groups and scheme import share this single limit;
 # groups for other builds are kept on apply, so keep + new must fit together.
 MAX_SUBSCRIPTION_GROUPS = 32
-
-
-class Conflict(ValueError):
-    pass
-
-
-class Device:
-    def __init__(self, key, name, backend, index=None):
-        self.key, self.name, self.backend = key, name, backend
-        self.install(index)
-        self.last = {}
-        # Per-key freshness metadata for ``last``.  Written only when samples
-        # actually arrive (never by a write readback) so consumers such as the
-        # MCP write gate can tell how old each individual cached value is.
-        self.last_seen = {}
-        self.history = defaultdict(lambda: deque(maxlen=30_000))
-        self.writes = {}
-        self.online = backend.online
-        self.last_sample_at = None
-        self.has_demand = False
-        self.last_error = ""
-        self.image_enabled = False
-        self.last_image = 0.0
-
-    def install(self, index):
-        self.index = index
-        self.variables = {item["key"]: Variable(**item) for item in index["variables"]} if index else {}
-
-    def clear_latest(self):
-        """Drop cached values and their per-key freshness metadata together."""
-        self.last.clear()
-        self.last_seen.clear()
-
-    def latest(self, *, now_mono=None, now_ms=None):
-        """Build this device's ``/api/v1/latest`` entry.
-
-        ``session_id``/``values`` keep their historical shape.  ``per_key``
-        carries the freshness of every cached value: the wall-clock receipt
-        timestamp, the age measured from the monotonic clock at this call, the
-        device-side sample sequence/source timestamp, and the sampling
-        generation/session that produced it.  A key that only exists because a
-        write readback set ``last`` has no sampling metadata and reports null
-        timestamps so callers can fail closed.
-        """
-        now_mono = time.monotonic() if now_mono is None else float(now_mono)
-        now_ms = int(time.time() * 1000) if now_ms is None else int(now_ms)
-        backend = self.backend
-        generation = getattr(backend, "generation", None)
-        per_key = {}
-        newest_sampled_at = None
-        newest_age = None
-        for key, value in self.last.items():
-            seen = self.last_seen.get(key)
-            sampled_at_ms = seen.get("sampled_at_ms") if isinstance(seen, dict) else None
-            seen_mono = seen.get("monotonic") if isinstance(seen, dict) else None
-            if (isinstance(sampled_at_ms, int) and not isinstance(sampled_at_ms, bool)
-                    and isinstance(seen_mono, (int, float))):
-                age_ms = max(0, int((now_mono - float(seen_mono)) * 1000))
-                per_key[key] = {
-                    "sampled_at_ms": sampled_at_ms,
-                    "age_ms": age_ms,
-                    "sequence": seen.get("sequence"),
-                    "source_us": seen.get("source_us"),
-                    "generation": seen.get("generation"),
-                    "session_id": seen.get("session_id"),
-                }
-                if newest_sampled_at is None or sampled_at_ms > newest_sampled_at:
-                    newest_sampled_at = sampled_at_ms
-                newest_age = age_ms if newest_age is None else min(newest_age, age_ms)
-            else:
-                per_key[key] = {"sampled_at_ms": None, "age_ms": None,
-                                "sequence": None, "source_us": None,
-                                "generation": None, "session_id": None}
-        return {
-            "session_id": backend.session,
-            "values": dict(self.last),
-            "generation": generation,
-            "sampled_at_ms": newest_sampled_at,
-            "age_ms": newest_age,
-            "per_key": per_key,
-        }
-
-    def state(self):
-        unit = self.backend
-        param_flash = (unit.remote.get("param_flash", False) if isinstance(unit, RemoteTransport)
-                       else bool(getattr(unit, "features", 0) & FEATURE_PARAM_FLASH))
-        age_ms = max(0, int((time.monotonic() - self.last_sample_at) * 1000)) if self.last_sample_at else None
-        if not unit.online:
-            sample_state = "offline"
-            link_state = "gateway_unreachable" if isinstance(unit, RemoteTransport) else "offline"
-        elif age_ms is not None and age_ms <= 2000:
-            sample_state = "fresh"
-            link_state = "online"
-        elif age_ms is not None:
-            sample_state = "stale"
-            link_state = "online"
-        else:
-            sample_state = "waiting" if self.has_demand else "idle"
-            link_state = "online"
-        last_error = self.last_error or (getattr(unit, "last_error", "") if isinstance(unit, RemoteTransport) else "")
-        return dict(device_id=self.key, name=self.name, session_id=unit.session, build_id=unit.build_id,
-                    online=unit.online, simulated=isinstance(unit, MockTransport),
-                    active_index=self.index["digest"] if self.index else None, protocol=unit.protocol,
-                    min_period=unit.min_period, slots=unit.slots, generation=unit.generation,
-                    counters=dict(unit.counters), writes=self.writes, image=getattr(unit, "image_supported", False),
-                    firmware_stats=getattr(unit, "firmware_stats", {}), param_flash=param_flash,
-                    transport="remote" if isinstance(unit, RemoteTransport) else "usb_cdc",
-                    link_state=link_state, sample_state=sample_state,
-                    last_sample_age_ms=age_ms, last_error=last_error,
-                    source="remote" if isinstance(unit, RemoteTransport) else "local",
-                    edge_revision=unit.snapshot.get("revision") if isinstance(unit, RemoteTransport) else None,
-                    lease={key: value for key, value in (self.lease() or {}).items() if key != "actor"})
-
-    def lease(self):
-        control = getattr(self, "controller", None)
-        if control and control["until"] > time.monotonic() and control["session"] == self.backend.session:
-            return {key: control[key] for key in ("holder", "actor", "until")}
-        return None
-
-    def variable(self, key, write=False):
-        variable = self.variables.get(key)
-        if not variable or not variable.readable or (write and not variable.writable):
-            raise ValueError("活动索引没有可访问的此标量")
-        if isinstance(self.backend, SerialTransport):
-            if not self.backend.profile.allows(variable.address, variable.size):
-                raise ValueError("变量地址不在当前芯片允许区间或未对齐")
-        return variable
-
-    async def configure(self, desired):
-        result = self.backend.configure(desired)
-        if inspect.isawaitable(result):
-            await result
-
-    async def close(self):
-        result = self.backend.close()
-        if inspect.isawaitable(result):
-            await result
-
-
-class Client:
-    def __init__(self):
-        self.status = asyncio.Queue(maxsize=32)
-        self.data = deque(maxlen=8)
-        self.wake = asyncio.Event()
-        self.overrun = False
-        self.image = None
-        self.image_device = None
-
-    def control(self, item):
-        if self.status.full():
-            self.overrun = True
-        else:
-            self.status.put_nowait(item)
-        self.wake.set()
-
-    def samples(self, item):
-        self.data.append(item)
-        self.wake.set()
 
 
 class Workbench:
@@ -198,6 +39,7 @@ class Workbench:
         self.settings, self.store, self.instance = settings, store, instance
         raw = store.get("workspace", dict(revision=0, selected=None, watch={}, plots={}, favorites={}, schemes={}))
         self.config = self._normalize_config(raw)
+        self.selection_epoch = 0
         if self.config != raw:
             store.put("workspace", self.config)
         self.flash_records = FlashRecords(store)
@@ -225,7 +67,7 @@ class Workbench:
         self.record_state = None
         self.record_auto_session = None
         self.managed_wake = asyncio.Event()
-        configured = settings.mode == "edge" and not settings.demo and bool(settings.serial_port)
+        configured = settings.managed_device
         self.managed = {
             "configured": configured,
             "state": "starting" if configured else "disabled",
@@ -364,6 +206,8 @@ class Workbench:
         state["retry_at"] = int(time.time() * 1000) + state["retry_in_ms"] if state["retry_in_ms"] else None
         state["paused"] = bool(self.config.get("stop_managed_serial"))
         state["port"] = self.settings.serial_port if self.settings.mode == "edge" else ""
+        if self.settings.local_socket:
+            state["transport"] = "local_socket"
         return state
 
     def set_managed(self, state, *, attempts=None, error=None, retry_ms=0):
@@ -379,9 +223,8 @@ class Workbench:
                             bool(self.managed["retry_at"]))
 
     async def recover_managed(self):
-        if self.settings.mode != "edge" or self.settings.demo or not self.settings.serial_port:
-            raise ValueError("当前网关没有由配置管理的 Edge 串口")
-        import copy
+        if not self.settings.managed_device:
+            raise ValueError("当前网关没有由配置管理的 Edge 串口或同机设备")
 
         async with self.lock:
             config = copy.deepcopy(self.config)
@@ -421,10 +264,11 @@ class Workbench:
             client.control(item)
 
     def add_device(self, key, name, backend, index=None):
+        selected = self.config.get("selected")
         # A physical device session starts from the saved switches. Host proxies
         # use the Edge snapshot directly and must not reset a live Edge session.
         if not isinstance(backend, RemoteTransport):
-            for name, scheme in self.config.get("schemes", {}).items():
+            for scheme_name, scheme in self.config.get("schemes", {}).items():
                 groups = scheme.get("groups", {}).get(key, [])
                 if not groups:
                     continue
@@ -432,7 +276,7 @@ class Workbench:
                     group["log_enabled"] = group.get("default_log_enabled", group.get("log_enabled", group.get("enabled", True)))
                     group["enabled"] = group.get("default_enabled", group.get("enabled", True))
                 scheme_util.mirror_watch(scheme, key)
-                if name == self.config.get("active_scheme"):
+                if scheme_name == self.config.get("active_scheme"):
                     self.config["watch"].pop(key, None)
                     if key in scheme["watch"]:
                         self.config["watch"][key] = dict(scheme["watch"][key])
@@ -441,10 +285,14 @@ class Workbench:
             self.config["selected"] = key
         elif self.config.get("selected") is None or self.config.get("selected") not in self.devices:
             self.config["selected"] = key
+        if selected != self.config.get("selected") or key == selected:
+            self.selection_epoch += 1
 
     def commit(self, config):
         config["revision"] += 1
         self.store.put("workspace", config)
+        if self.config.get("selected") != config.get("selected"):
+            self.selection_epoch += 1
         self.config = config
         result = self.snapshot()
         self.publish(result)
@@ -458,7 +306,6 @@ class Workbench:
         """
         config = config or self.config
         state = {}
-        build_id = unit.backend.build_id or ""
         minimum = max(1, unit.backend.min_period or 1)
 
         def add(consumer, key, period, detail=None):
@@ -509,7 +356,6 @@ class Workbench:
         for key, item in state.items():
             if item["requests"]:
                 result[key] = (item["variable"], max(unit.backend.min_period or 1, min(item["requests"].values())))
-        unit.has_demand = bool(result)
         return result
 
     def demand_view(self, unit):
@@ -583,14 +429,18 @@ class Workbench:
         self.publish()
         return self.recorder.state()
 
-    async def activate(self, unit, index):
+    async def activate(self, unit, index, *, manual=False):
         backend = unit.backend
+        if isinstance(backend, LocalSocketTransport) and index["digest"] != backend.index["digest"]:
+            raise ValueError("同机程序只能绑定本会话登记的变量")
         if (index["arch"], index["endian"], index["bits"]) != (backend.arch, backend.endian, backend.bits):
             raise ValueError("索引的架构、字节序或地址宽度不匹配")
         if not backend.build_id:
             raise ValueError("设备未提供可验证的固件标识")
         if index["build_id"] != backend.build_id:
             raise ValueError("索引已保存为候选，运行中的固件标识不同")
+        if manual and self.recorder.active and self.recorder.device == unit.key:
+            self.recorder.stop("索引变更")
         await unit.configure({})
         previous = unit.index
         unit.install(index)
@@ -605,18 +455,44 @@ class Workbench:
         unit.history.clear()
         unit.writes.clear()
 
+    async def connect_managed(self):
+        if self.settings.local_socket:
+            return await self.connect_local()
+        return await self.connect_serial(None, self.settings.serial_port)
+
+    async def connect_local(self):
+        """Attach only to the socket fixed by the local deployment config."""
+        path = self.settings.local_socket
+        if not self.settings.managed_device or not path:
+            raise ValueError("当前网关没有配置同机车控程序")
+        key = "local-" + digest([self.settings.edge_id, path])[:16]
+        async with self.lock:
+            previous = self.devices.get(key)
+            if previous and previous.backend.online:
+                return dict(self.snapshot(), connected_device=key)
+            if self.config.get("stop_managed_serial"):
+                raise ValueError("托管连接已暂停")
+            if any(unit.backend.online for unit in self.devices.values()):
+                raise ValueError("一台 Edge 只管理一个数据源")
+            for unit in self.devices.values():
+                await unit.close()
+            backend = await LocalSocketTransport(path).connect()
+            try:
+                index = self.store.insert(backend.index, "local-catalog")
+                self.devices.clear()
+                self.add_device(key, self.settings.name, backend, index)
+                unit = self.devices[key]
+                await unit.configure(self.desired(unit, self.config))
+                return dict(self.commit(dict(self.config, stop_managed_serial=False)), connected_device=key)
+            except BaseException:
+                await backend.close()
+                raise
+
     async def connect_serial(self, port_id, path=None, baud=None):
-        candidates = [entry for entry in await asyncio.to_thread(ports) if entry["stable_id"] == port_id
-                      and (not path or entry["port"] == path)]
-        configured_match = self.settings.mode == "edge" and path and path == self.settings.serial_port
-        if configured_match and not candidates:
-            import os
-            canonical_path = os.path.realpath(path)
-            candidates = [entry for entry in await asyncio.to_thread(ports)
-                          if os.path.realpath(entry["port"]) == canonical_path]
-        if len(candidates) != 1:
-            raise ValueError("请选择唯一且仍存在的串口")
-        entry = candidates[0]
+        if self.settings.local_socket:
+            raise ValueError("同机模式不允许另开串口")
+        configured = self.settings.managed_device and path == self.settings.serial_port
+        entry = resolve_port(await asyncio.to_thread(ports), port_id, path, configured=configured)
         port = entry["port"]
         key = "serial-" + digest(entry["stable_id"])[:16]
         async with self.lock:
@@ -638,7 +514,8 @@ class Workbench:
             selected_baud = self.settings.baud if baud is None else baud
             if type(selected_baud) is not int or not 1200 <= selected_baud <= 4_000_000:
                 raise ValueError("串口波特率无效")
-            backend = await SerialTransport(port, selected_baud).connect()
+            options = {} if self.settings.serial_target == RT1064 else {"target": self.settings.serial_target}
+            backend = await SerialTransport(port, selected_baud, **options).connect()
             self.add_device(key, entry["name"], backend)
             self.serial_paths[key] = port
             index = next((row for row in self.store.list_indexes() if backend.build_id and
@@ -657,28 +534,48 @@ class Workbench:
             raise ValueError("请输入目标地址、车辆标识和别名")
         if not isinstance(token, str) or len(token) > 256:
             raise ValueError("配对凭据格式无效")
-        key = "edge-" + digest(edge_id)[:16]
-        async with self.lock:
+        # A board advertises either one ordinary target or one additional
+        # Linux profile on the same origin. Never use a supplied discovery URL
+        # as the destination for a pairing token.
+        staged = {}
+
+        async def prepare(identity, label, *, linux=False):
+            key = "edge-" + digest(identity)[:16]
             previous = self.devices.get(key)
-            if previous:
-                current = previous.backend
-                if current.endpoint != endpoint.rstrip("/"):
-                    raise Conflict("同一车辆标识已经绑定到其他地址")
-            backend = RemoteTransport(endpoint, alias, edge_id, token, self.settings.remote_ca)
+            if previous and (previous.backend.endpoint != endpoint.rstrip("/")
+                             or bool(getattr(previous.backend, "target_path", "")) != linux):
+                raise Conflict("同一车辆标识已经绑定到其他地址或设备")
+            backend = RemoteTransport(endpoint, label, identity, token, self.settings.remote_ca,
+                                      linux_target=linux)
+            staged[key] = backend
+            await backend.connect()
+            return backend
+
+        async with self.lock:
             try:
-                await backend.connect()
-                if backend.index:
-                    self.store.insert(backend.index, "edge-cache")
+                primary = await prepare(edge_id, alias)
+                if getattr(primary, "targets", None):
+                    primary.alias = f"{alias} · MCU"
+                    await prepare(edge_id + "-linux", f"{alias} · Linux", linux=True)
+                for backend in staged.values():
+                    if backend.index:
+                        self.store.insert(backend.index, "edge-cache")
+                directory = self.store.get("edges", {})
+                directory[edge_id] = dict(endpoint=endpoint, edge_id=edge_id, alias=alias)
+                self.store.put("edges", directory)
             except BaseException:
-                await backend.close()
+                await asyncio.gather(*(backend.close() for backend in staged.values()), return_exceptions=True)
                 raise
-            if previous:
-                await previous.close()
-            self.add_device(key, alias, backend, backend.index)
-            directory = self.store.get("edges", {})
-            directory[edge_id] = dict(endpoint=endpoint, edge_id=edge_id, alias=alias)
-            self.store.put("edges", directory)
-            return dict(self.commit(dict(self.config)), connected_device=key)
+            # Publish both at once. A failed second handshake leaves all
+            # previously connected targets untouched.
+            old = [self.devices[key] for key in staged if key in self.devices]
+            for key, backend in staged.items():
+                self.remote_stamps.pop(key, None)
+                self.add_device(key, backend.alias, backend, backend.index)
+            result = dict(self.commit(dict(self.config)), connected_device=next(iter(staged)),
+                          connected_devices=list(staged))
+        await asyncio.gather(*(unit.close() for unit in old), return_exceptions=True)
+        return result
 
     async def remote_change(self, unit, command):
         backend = unit.backend
@@ -692,6 +589,8 @@ class Workbench:
         if request["action"] not in TEMPORARY_WATCH_ACTIONS and request["base_revision"] != backend.snapshot["revision"]:
             raise Conflict("车端方案版本已更新")
         if request["action"] == "bind":
+            if unit.source_transport == "local_socket":
+                raise ValueError("同机车控程序使用自动登记的变量，不允许手动绑定")
             try:
                 index = self.store.index(request["index"])
             except KeyError as exc:
@@ -700,7 +599,8 @@ class Workbench:
                 raise ValueError("车端固件标识与本机索引不匹配")
             remote_indexes = await backend.request("GET", "indexes")
             if all(row["digest"] != index["digest"] for row in remote_indexes):
-                await backend.request("POST", "indexes/import", json=index)
+                target = await backend.index_target(request["session_id"], revision=base_revision)
+                await backend.request("POST", "indexes/import", json=index, params=target)
         answer = await backend.request("POST", "workspace", json=request)
         await backend.refresh()
         if backend.index:
@@ -712,8 +612,28 @@ class Workbench:
             return self.snapshot()
         return dict(answer, device_id=unit.key) if "device_id" in answer else answer
 
+    async def _apply_local_plan(self, config):
+        """Apply a staged scheme to all physical devices, before publishing it."""
+        attempted = []
+        try:
+            for device in self.devices.values():
+                if device.backend.online and not isinstance(device.backend, RemoteTransport):
+                    attempted.append(device)
+                    await device.configure(self.desired(device, config))
+        except BaseException:
+            # Restore every touched device even if a second device also failed
+            # during rollback. The saved workspace still describes the old plan.
+            for device in reversed(attempted):
+                if not device.backend.online:
+                    continue
+                try:
+                    await device.configure(self.desired(device, self.config))
+                except (ValueError, OSError, TimeoutError) as exc:
+                    device.last_error = str(exc) or "采样配置恢复失败，请重新连接设备"
+                    await device.close()
+            raise
+
     async def change(self, command, principal="local"):
-        import copy
         request, caller = command.get("request_id"), command.get("client_id")
         if not all(isinstance(item, str) and 1 <= len(item) <= 100 for item in (request, caller)):
             raise ValueError("缺少请求或客户端身份")
@@ -787,96 +707,9 @@ class Workbench:
                     raise ValueError("找不到设备")
                 config["selected"] = unit.key
             elif action in SCHEME_ACTIONS:
-                title = command.get("name")
-                source_ref = command.get("source") or command.get("copy_from")
-                ref = command.get("scheme_id") or source_ref or title
-                if action in {"scheme_save", "scheme_create", "scheme_copy", "scheme_rename"}:
-                    if not isinstance(title, str) or not 1 <= len(title.strip()) <= 64:
-                        raise ValueError("请输入有效的方案名")
-                    title = title.strip()
-                if action == "scheme_save":
-                    old = config["schemes"].get(title)
-                    target = old if isinstance(old, dict) else scheme_util.new_scheme(title)
-                    target.update(copy.deepcopy({k: config[k] for k in SCHEME_SECTIONS}))
-                    build = (unit.backend.build_id if unit is not None else "") or ""
-                    target = scheme_util.normalize_scheme(target, title, build)
-                    for device_id in target.get("groups", {}):
-                        scheme_util.mirror_watch(target, device_id)
-                    config["schemes"][title] = target
-                elif action in {"scheme_create", "scheme_copy"}:
-                    if title in config["schemes"]:
-                        raise Conflict("方案已存在")
-                    if action == "scheme_copy" and not source_ref:
-                        raise ValueError("复制方案需要 source")
-                    if source_ref:
-                        _, source = scheme_util.find_scheme(config, source_ref)
-                        if source is None:
-                            raise ValueError("找不到要复制的方案")
-                        target = copy.deepcopy(source)
-                        target["id"] = scheme_util.new_id("sch_")
-                        target["name"] = title
-                        for groups in target.get("groups", {}).values():
-                            for group in groups:
-                                group["id"] = scheme_util.new_id("grp_")
-                        config["schemes"][title] = scheme_util.normalize_scheme(target, title)
-                        config["groups_revision"] = config.get("groups_revision", 0) + 1
-                    else:
-                        config["schemes"][title] = scheme_util.new_scheme(title)
-                elif action == "scheme_rename":
-                    old_name, target = scheme_util.find_scheme(config, ref)
-                    if target is None:
-                        raise ValueError("找不到方案")
-                    if title != old_name and title in config["schemes"]:
-                        raise Conflict("方案名已存在")
-                    target["name"] = title
-                    rebuilt = {}
-                    for name, value in config["schemes"].items():
-                        rebuilt[title if name == old_name else name] = target if name == old_name else value
-                    config["schemes"] = rebuilt
-                    if config.get("active_scheme") == old_name:
-                        config["active_scheme"] = title
-                else:
-                    name, target = scheme_util.find_scheme(config, ref)
-                    if target is None:
-                        raise ValueError("找不到方案")
-                    if action == "scheme_delete":
-                        active_deleted = config.get("active_scheme") == name
-                        del config["schemes"][name]
-                        if active_deleted:
-                            config["active_scheme"] = None
-                            # Top-level watch/plots/favorites are retained (old
-                            # clients keep their last mirror).  With the active
-                            # scheme gone, demand now falls back to that retained
-                            # config, so online local devices must be moved to the
-                            # post-delete demand; otherwise /demand and the MCU's
-                            # actual sampling periods diverge.  Roll back every
-                            # attempted device if any of them rejects the change.
-                            changed = []
-                            try:
-                                for device in self.devices.values():
-                                    if device.backend.online and not isinstance(device.backend, RemoteTransport):
-                                        changed.append(device)
-                                        await device.configure(self.desired(device, config))
-                            except Exception:
-                                for device in changed:
-                                    await device.configure(self.desired(device, self.config))
-                                raise
-                    else:
-                        target = scheme_util.normalize_scheme(target, name,
-                                                              (unit.backend.build_id if unit is not None else "") or "")
-                        config["schemes"][name] = target
-                        config.update({k: copy.deepcopy(target.get(k, {})) for k in SCHEME_SECTIONS})
-                        config["active_scheme"] = name
-                        changed = []
-                        try:
-                            for device in self.devices.values():
-                                if device.backend.online and not isinstance(device.backend, RemoteTransport):
-                                    await device.configure(self.desired(device, config))
-                                    changed.append(device)
-                        except Exception:
-                            for device in changed:
-                                await device.configure(self.desired(device, self.config))
-                            raise
+                build = (unit.backend.build_id if unit is not None else "") or ""
+                if scheme_util.edit_scheme(config, command, build):
+                    await self._apply_local_plan(config)
             else:
                 if not unit or command.get("session_id") != unit.backend.session:
                     raise Conflict("设备连接已切换")
@@ -888,13 +721,13 @@ class Workbench:
                     else:
                         allowed.pop(variable.key, None)
                 elif action == "bind":
-                    if self.recorder.active:
-                        self.recorder.stop("索引变更")
+                    if unit.source_transport == "local_socket":
+                        raise ValueError("同机车控程序使用自动登记的变量，不允许手动绑定")
                     try:
                         index = self.store.index(command["index"])
                     except KeyError as exc:
                         raise ValueError("找不到候选索引") from exc
-                    await self.activate(unit, index)
+                    await self.activate(unit, index, manual=True)
                 elif action == "disconnect":
                     await unit.close()
                     if self.settings.mode == "edge":
@@ -925,7 +758,7 @@ class Workbench:
                     answer = await self.change_temporary_watch(unit, (principal, caller), command)
                     self.remember(key, signature, answer)
                     return answer
-                elif action == "groups_apply":
+                elif action in {"groups_apply", "groups_migrate"}:
                     await self.apply_groups(config, unit, command)
                 elif action == "vofa_save":
                     await self.save_vofa(config, unit, command)
@@ -969,6 +802,14 @@ class Workbench:
         if base_groups is not None and base_groups != config.get("groups_revision", 0):
             raise Conflict("订阅组版本已更新")
         build_id = command.get("build_id") or unit.backend.build_id or ""
+        existing = scheme.get("groups", {}).get(unit.key, [])
+        if command["action"] == "groups_migrate":
+            if type(base_groups) is not int:
+                raise ValueError("迁移旧标签前请核对订阅组版本")
+            custom = [group for group in existing
+                      if group.get("name") != "默认组" or group.get("variables") or group.get("log_sites")]
+            if custom:
+                raise Conflict("已有自定义订阅组，不能覆盖迁移")
         raw = command.get("groups")
         if not isinstance(raw, list) or len(raw) > MAX_SUBSCRIPTION_GROUPS:
             raise ValueError(f"groups 必须是数组且不超过 {MAX_SUBSCRIPTION_GROUPS} 组")
@@ -1457,8 +1298,6 @@ class Workbench:
             for unit in list(self.devices.values()):
                 if isinstance(unit.backend, RemoteTransport):
                     self.refresh_remote(unit)
-                else:
-                    self.desired(unit, self.config)
                 if unit.online != unit.backend.online:
                     if not unit.backend.online and self.recorder.active and self.recorder.device == unit.key:
                         self.recorder.stop("设备断开")
@@ -1556,6 +1395,9 @@ class Workbench:
             history.append((sequence, source_us, value))
             while history and history[0][1] < source_us - 30_000_000:
                 history.popleft()
+        viewers = [client for client in self.clients if not client.status_only]
+        if not viewers:
+            return
         prefix = unit.key.encode()
         header = struct.pack("<BBI", 1, len(prefix), unit.backend.generation) + prefix
         for start in range(0, len(samples), 512):
@@ -1563,5 +1405,5 @@ class Workbench:
                 struct.pack("<16sIQd", bytes.fromhex(key), sequence & 0xFFFFFFFF, source_us,
                             value if value is not None else math.nan)
                 for key, sequence, source_us, value in samples[start:start + 512])
-            for client in self.clients:
+            for client in viewers:
                 client.samples(batch)

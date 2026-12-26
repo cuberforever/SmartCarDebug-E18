@@ -81,6 +81,25 @@ def check_settings(settings: Settings) -> dict:
     if not 1200 <= settings.baud <= 4_000_000:
         add("baud", "error", f"波特率 {settings.baud} 不受支持")
 
+    if settings.web_ui == "panel":
+        host = "[::1]" if settings.listen in {"::", "::1"} else "127.0.0.1"
+        scheme = "https" if settings.tls_cert else "http"
+        extra = "，请确认证书 SAN 包含回环地址且触屏信任签发 CA" if settings.tls_cert else ""
+        add("web_ui", "info", f"仅本机操作面板 {scheme}://{host}:{settings.port}/{extra}")
+    else:
+        add("web_ui", "info", "网页已关闭，仅提供网关接口" if settings.web_ui == "off" else "完整调试工作台")
+
+    model = settings.annotation_ai
+    if settings.mode == "edge":
+        add("annotation_ai", "info", "模型密钥和生成任务由电脑 Host 管理")
+    elif model.enabled:
+        reason = model.unavailable()
+        detail = f"{model.endpoint_host}，模型 {model.model}，每批 {model.batch_size} 项，"
+        detail += "可按次附源码" if model.allow_source else "不发送源码"
+        add("annotation_ai", "warn" if reason else "ok", reason or detail)
+    else:
+        add("annotation_ai", "info", "未启用云端标注，手工标注和本地规则仍可使用")
+
     data = Path(settings.data_dir)
     if data.exists():
         if data.is_dir() and os.access(data, os.W_OK):
@@ -157,7 +176,24 @@ def check_settings(settings: Settings) -> dict:
         elif not settings.demo:
             add("pairing", "warn", "未配置 [pairing]；远端写入、索引上传和远程日志不可用")
 
-        if not settings.demo:
+        if settings.local_socket:
+            endpoint = Path(settings.local_socket)
+            if not hasattr(socket, "AF_UNIX") or not hasattr(socket, "SO_PEERCRED"):
+                add("local_socket", "error", "同机车控程序需要 Linux Unix socket 和 SO_PEERCRED")
+            elif not endpoint.exists():
+                add("local_socket", "warn", "等待车控程序创建本地 socket，Edge 将自动重连")
+            elif not endpoint.is_socket():
+                add("local_socket", "error", "local_socket 必须指向 Unix socket")
+            elif endpoint.stat().st_uid != os.geteuid():
+                add("local_socket", "error", "车控程序与 Edge 应使用同一 Linux 账户")
+            elif (endpoint.parent.stat().st_uid != os.geteuid()
+                  or endpoint.parent.stat().st_mode & 0o077 or endpoint.stat().st_mode & 0o077):
+                add("local_socket", "error", "请使用本账户的私有目录 (0700) 和 socket (0600)")
+            elif not os.access(endpoint, os.W_OK):
+                add("local_socket", "error", "当前服务账户无法连接 Unix socket")
+            else:
+                add("local_socket", "ok", "已找到同机车控程序的 socket")
+        if not settings.demo and (not settings.local_socket or settings.two_devices):
             serial_port = settings.serial_port
             if not serial_port:
                 add("serial_port", "error", "Edge 未配置 serial_port")
@@ -165,6 +201,8 @@ def check_settings(settings: Settings) -> dict:
                 add("serial_port", "error", f"serial_port 仍是占位值：{serial_port}")
             elif not _serial_device_present(serial_port):
                 add("serial_port", "warn", f"当前未枚举到 {serial_port}；Edge 启动后会按退避策略重试")
+            elif os.name == "posix" and not serial_port.upper().startswith("COM") and not Path(serial_port).is_char_device():
+                add("serial_port", "error", f"{serial_port} 不是串口字符设备")
             else:
                 add("serial_port", "ok", serial_port)
                 if os.name != "nt" and not serial_port.upper().startswith("COM") and not os.access(
@@ -176,6 +214,18 @@ def check_settings(settings: Settings) -> dict:
                 if warning:
                     add("serial_group", "warn", warning)
 
+    if settings.trigger_enabled:
+        if settings.web_ui == "off":
+            add("triggers", "warn", "网页已关闭。如需在本机触屏操作，请设置 edge_web = \"panel\"")
+        elif settings.web_ui != "panel" and settings.listen not in LOOPBACK and settings.listen not in {"0.0.0.0", "::"}:
+            add("triggers", "warn", "当前监听地址不含回环，车载触屏需要网关本机回环入口")
+        else:
+            add("triggers", "info", "仅网关本机可在 5 秒内解锁并发送单次触发指令")
+    if settings.two_devices:
+        add("targets", "info", f"MCU 与 Linux 程序共用一个 Edge，触屏目标固定为 {settings.display_target}")
+        extra = data / "linux-device"
+        if extra.exists() and (not extra.is_dir() or not os.access(extra, os.W_OK) or extra.is_symlink()):
+            add("linux_data", "error", f"{extra} 应是独立可写的 Linux 设备目录")
     ok = not errors
     return {
         "ok": ok,

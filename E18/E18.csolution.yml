@@ -9,6 +9,8 @@ solution:
     # Set to '0' to compile out LOG and its arguments.
     - AGENT_ENABLE_LOG: '1'
     - AGENT_LOG_FROM_ISR: '1'
+    # Requires an explicitly registered, interlock-aware application handler.
+    - AGENT_ENABLE_TRIGGER: '0'
     misc:
     - C-CPP:
       - -gdwarf-5
