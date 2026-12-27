@@ -136,6 +136,85 @@ test("同机 Edge 在首次连接前就显示重连，Host 保留串口入口", 
   assert.equal($("recover-local").hidden,true);
 });
 
+
+test("串口只提交设备标识和受支持的模式，旧 Host 保持 USB，UART 严格校验 8N1 波特率",async()=>{
+  const {serialCommand}=await loadWebModule("device-manager");
+  const p={stable_id:"physical",port:"COM8",transport:"spi",baud:100,vid:123,name:"sim"};
+  const raw={stable_id:p.stable_id,port:p.port};
+  assert.deepEqual(serialCommand(p,"usb_cdc",9600,false),raw);
+  assert.deepEqual(serialCommand(p,"usb_cdc",9600,true),{...raw,transport:"usb_cdc"});
+  for (const baud of [1200,115200,921600,1300000,4000000])
+    assert.deepEqual(serialCommand(p,"uart"," "+baud+" ",true),{...raw,transport:"uart",baud});
+  for (const value of ["",1199,4000001,"1e6","115200.5","abc",null])
+    assert.throws(()=>serialCommand(p,"uart",value,true),/1200/);
+  assert.throws(()=>serialCommand(p,"uart",115200,false),/更新网关/);
+  assert.throws(()=>serialCommand(p,"spi",null,true),/仅支持/);
+});
+
+test("固定 UART、USB CDC 及 SPI 车端仅按配置重连，不能通过隐藏控件扫描或更改端口",async()=>{
+  for (const transport of ["uart","usb_cdc","spi"]) {
+    const {state,selected,context,$}=fixture();
+    Object.assign(selected,{source:"local",transport,online:false});
+    state.health={mode:"edge",capabilities:["uart","serial"]};
+    state.snapshot.managed={transport,paused:true};
+    context.renderBinding();
+    for (const id of ["serial-picker","serial-method","baud-field","scan","connect"])
+      assert.equal($(id).hidden,true,id);
+    assert(!$("recover-local").hidden);
+    assert.match($("index-state").value,/暂停/);
+    await $("scan").onclick();
+    await $("connect").onclick();
+    selected.online=true;
+    context.renderBinding();
+    assert($("recover-local").hidden);
+    assert(!$("bind").hidden,"车端 MCU 仍可绑定固件");
+    assert.match($("disconnect").textContent,/暂停/);
+  }
+});
+
+test("远程 UART 和 SPI 显示 MCU 链路及余量，保留远程索引流程，切设备后清除过期数据",async()=>{
+  const {connectionLabel}=await loadWebModule("device-manager");
+  const {state,selected,context,$}=fixture();
+  state.health={mode:"host",capabilities:["serial","uart"]};
+  Object.assign(selected,{transport:"remote",source_transport:"uart",link_budget:{
+    transport:"uart",baud:921600,utilization:0.25,max_bytes_per_second:70000,max_frames_per_second:null,
+    sample_bytes_per_second:17500,sample_frames_per_second:200}});
+  context.renderBinding();
+  assert.equal(connectionLabel(selected),"远程 UART");
+  assert.match($("link-budget").textContent,/921600 baud · 8N1 · 采样余量 75%/);
+  assert.match($("link-usage").textContent,/17,500 \/ 70,000 B\/s · 200 帧\/s/);
+  assert(!$("edge-upload").hidden);
+  assert(!$("upload-bind").disabled);
+  assert(!$("scan").hidden);
+  selected.source_transport="spi";
+  Object.assign(selected.link_budget,{transport:"spi",speed_hz:8000000,poll_us:500,max_frames_per_second:2000});
+  context.renderBinding();
+  assert.equal(connectionLabel(selected),"远程 SPI");
+  assert.match($("link-budget").textContent,/8 MHz · 轮询 500 µs/);
+  assert.match($("link-usage").textContent,/200 \/ 2,000 帧\/s/);
+  assert(!$("upload-bind").disabled);
+  assert(!$("serial-method").hidden,"选中远程 SPI 不应屏蔽电脑自己的串口");
+  selected.online=false;
+  context.renderBinding();
+  assert($("link-budget").hidden && $("link-usage").hidden);
+  selected.online=true;selected.link_budget=null;selected.source_transport="usb_cdc";
+  context.renderBinding();
+  assert.equal(connectionLabel(selected),"远程 USB CDC");
+  assert(!$("edge-upload").hidden && $("link-budget").hidden);
+});
+
+test("实际流量保留零速率，按十进制显示接收和发送，不把 SPI 填充计入数据",async()=>{
+  const {measuredTraffic}=await loadWebModule("device-manager");
+  const item={online:true,transport:"remote",source_transport:"spi",link_stats:{
+    rx_bytes_per_second:12540,tx_bytes_per_second:0,rx_frames_per_second:249,spi_slots_per_second:1800}};
+  assert.match(measuredTraffic(item),/接收 12.54 kB\/s · 发送 0 B\/s · 接收 249 帧\/s · SPI 1800 次\/s/);
+  assert.equal(measuredTraffic({...item,online:false}),"");
+  assert.equal(measuredTraffic({...item,source_transport:"local_socket"}),"");
+  assert.equal(measuredTraffic({...item,link_stats:null}),"");
+  assert.equal(measuredTraffic({...item,source_transport:"uart",link_stats:{rx_bytes_per_second:980}}),"接收 980 B/s");
+  assert.equal(measuredTraffic({...item,source_transport:"usb_cdc",link_stats:{rx_bytes_per_second:1000}}),"接收 1 kB/s");
+});
+
 function uploadFixture() {
   const {$,nodes,state,selected,latest}=fixture();
   const uploaded=[],viewed=[];

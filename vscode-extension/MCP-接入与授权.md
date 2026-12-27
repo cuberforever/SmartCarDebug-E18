@@ -1,6 +1,6 @@
 # SmartCar MCP 接入、分组与变量授权
 
-**网关 1.2.1 与插件 1.8.0**　串口 MCU 使用匹配的固件索引。同机 Linux 车控由程序自动注册变量，插件显示注册编号。使用 `smartcar_list_devices` 查看 `source_transport`，值为 `local_socket` 时不要绑定 ELF 或同步地址。只读字段不开放授权，同机模式不提供 MCU 参数 Flash。
+**网关 1.3.0 与插件 1.9.0**　串口 MCU 使用匹配的固件索引。同机 Linux 车控由程序自动注册变量，插件显示注册编号。使用 `smartcar_list_devices` 查看 `source_transport`，值为 `local_socket` 时不要绑定 ELF 或同步地址。只读字段不开放授权，同机模式不提供 MCU 参数 Flash。
 
 自定义芯片请在打开串口的网关进程中设置 [SMARTCAR_PORT_PROFILE](../docs/porting/README.md#串口网关配置)。配置需要匹配设备 Build ID。MCP 继续使用原来的设备会话和变量授权。
 
@@ -22,16 +22,20 @@ python vscode-extension/package_vsix.py
 python vscode-extension/test/verify-vsix.py
 ```
 
-在 VS Code 扩展视图的“…”菜单中选择“从 VSIX 安装”，打开 `vscode-extension/elf-address-viewer-1.8.0.vsix`，按提示重载窗口。网关 Python 环境的安装步骤见[仓库首页](../README.md)。
+在 VS Code 扩展视图的“…”菜单中选择“从 VSIX 安装”，打开 `vscode-extension/elf-address-viewer-1.9.0.vsix`，按提示重载窗口。网关 Python 环境的安装步骤见[仓库首页](../README.md)。
 
 在受信任的工作区打开 MDK 或 CMSIS 工程，首次检测到新产物时默认询问。选择“导入”只处理这次构建，选择“以后自动导入”将当前工程的 `elfAddress.importAfterBuild` 设为 `auto`。可通过“SmartCar: 编译后导入设置…”切换为询问（`ask`）、自动（`auto`）或关闭（`off`）。关闭后仍可运行“SmartCar: 导入最新编译产物”。多目标工程可使用 `elfAddress.buildArtifact` 指定工作区内的 AXF 或 ELF 路径。
 
 自动导入只上传到电脑 Host。同步到车端或绑定匹配的 MCU 需要另行确认，不会更改 MCP 写入权限。编译任务失败或没有退出码时不会自动导入。若使用外部构建工具，请等待产物写完。工程配置了 `GenerateLogIndex` 时还会等待匹配的日志索引。
 
+## 选择 MCU 链路
+
+电脑直接连接时，USB CDC 和 UART 8N1 共用串口列表，实体 UART 需匹配固件的 CRC16 模式和波特率。执行 `smartcar_control_device` 的 `connect` 动作时，用 `transport` 指定 `usb_cdc` 或 `uart`。Linux SPI 通过已配对的 Edge 访问，只能按板端配置恢复。用 `smartcar_list_devices` 查看 `source_transport`、采样预算 `link_budget` 和实际速率 `link_stats`。详见[三种 MCU 链路](../docs/porting/mcu-links.md)。
+
 ## 接入 MCP
 
 1. 连接支持 `mcp_permission` 的 Host，选择设备并核对活动索引。
-2. 在受信任工作区打开侧栏的 **AI / MCP → 配置路径**，选择包含 `gateway/smartcar_debug/mcp_server.py` 的可信项目根目录。插件使用 Host 的 Python 和端口设置。
+2. 在受信任工作区打开侧栏的 **AI / MCP → 配置路径**。安装总包 wheel 后选择 **使用已安装的网关**，可以直接使用 `Gateway/.venv`。开发版也可选 **指定网关源码目录**，指向包含 `gateway/smartcar_debug/mcp_server.py` 的可信项目根目录。插件复用 Host 的 Python 和端口设置。
 3. 启用 MCP 后，支持 MCP 的 VS Code 可按需启动服务。使用 Codex 时，点击 **复制 Codex 命令**，核对已有同名配置，然后在 Windows PowerShell 或 Linux 终端执行并新开会话。从旧版升级时请更新带有 `--write-auth` 的旧启动命令。
 4. 打开 **变量监听**，添加变量。在底部面板勾选该行的 **MCP 授权**，允许 MCP 修改该变量。勾选不会立即写入，取消勾选即撤销。网页工作台和插件共用网关权限。
 

@@ -1,4 +1,7 @@
-"""Prototype UART fallback transport with SLIP framing and CRC-16.
+"""Experimental SLIP protocol, retained for standalone compatibility.
+
+The released UART path is serial_device.SerialTransport with transport="uart".
+It shares Agent v2 COBS with USB CDC; it does not add this SLIP envelope.
 
 STATUS: prototype only.  This module is **not** wired into the Workbench, the
 device service, ``transport_caps`` or any HTTP route, and it has **not** been

@@ -111,7 +111,7 @@ h1 { font-size: 11px; line-height: 1.3; font-weight: 400; color: #b9cbdf; overfl
 .device-bar { background: var(--paper); border-bottom: 1px solid var(--border); }
 .device-line { padding: 10px var(--gutter); gap: 8px 14px; font-size: 12px; }
 .device-select { color: var(--ink); font-weight: 600; font-size: 13px; }
-#devices { width: clamp(140px, 13vw, 228px); font-weight: 550; }
+#devices { width: clamp(172px, 15vw, 242px); font-weight: 550; }
 #connection { display: flex; align-items: center; gap: 7px; overflow-wrap: anywhere; color: var(--warning); }
 #connection.online { color: var(--ok); }
 #connection::before, #record::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
@@ -140,6 +140,18 @@ h1 { font-size: 11px; line-height: 1.3; font-weight: 400; color: #b9cbdf; overfl
 .toolbar { align-items: end; gap: 10px; }
 .toolbar label:not(.file-pick) { display: grid; gap: 4px; max-width: 100%; }
 #ports, #indexes { max-width: min(28rem, 100%); }
+#serial-baud { width: 9em; font-variant-numeric: tabular-nums; }
+#serial-baud[aria-invalid=true] { border-color: var(--danger); }
+#baud-error { color: var(--danger); }
+#link-budget, #link-usage { font-variant-numeric: tabular-nums; color: var(--primary); }
+#link-budget.warning { color: var(--warning); }
+.link-info { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 18px; margin-top: 8px; }
+.link-info output { overflow-wrap: anywhere; }
+#link-traffic { margin-top: 8px; padding: 5px 9px; border-radius: 6px; background: var(--inset); }
+#link-traffic > span { color: var(--muted); }
+#link-measured { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+#refresh-link { margin-left: auto; font-size: 12px; min-height: 27px; }
+#baud-field[hidden], #serial-method[hidden], #serial-picker[hidden] { display: none; }
 .network-tools label { flex: 1 1 200px; }
 .index-help { margin-top: 12px; color: var(--muted); }
 .index-help p { margin-top: 7px; max-width: 72em; }
@@ -182,7 +194,7 @@ h1 { font-size: 11px; line-height: 1.3; font-weight: 400; color: #b9cbdf; overfl
   #pages button { padding-inline: 4px; }
   #pages .glyph, .tools .glyph { display: none; }
   .device-status { flex-basis: 100%; padding: 0; border: 0; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
-  .device-select { flex: 1 1 164px; }
+  .device-select { flex: 1 1 224px; }
   #devices { flex: 1; width: 90px; }
   #connection { font-size: 12px; }
   .recording-tools { justify-content: space-between; }
@@ -190,6 +202,8 @@ h1 { font-size: 11px; line-height: 1.3; font-weight: 400; color: #b9cbdf; overfl
   .toolbar label:not(.file-pick) { width: 100%; }
   .device-line > details > summary { padding-inline: 0; font-size: 12px; gap: 4px; }
   .setup-tools > div { width: 100%; }
+  #serial-method, #baud-field { flex: 1 1 120px; min-width: 0; }
+  #serial-baud { width: 100%; }
   dialog { padding: 14px; }
 }
 @media (max-width: 420px) {

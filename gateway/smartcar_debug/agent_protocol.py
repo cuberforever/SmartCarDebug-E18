@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from binascii import crc_hqx
 import struct
 import time
 from typing import Any
@@ -14,6 +15,8 @@ PROTOCOL_VERSION = 2
 HEADER_SIZE = 6
 V2_PAYLOAD = 480
 MAX_FRAME = HEADER_SIZE + V2_PAYLOAD
+UART_CRC_SIZE = 2
+UART_MAX_FRAME = MAX_FRAME + UART_CRC_SIZE
 
 CMD_HELLO = 0
 CMD_WRITE = 4
@@ -253,3 +256,25 @@ def parse_frame(raw: bytes) -> Frame | None:
             or len(raw) != HEADER_SIZE + payload_length):
         return None
     return Frame(version, command, sequence, raw[HEADER_SIZE:])
+
+
+def uart_encode(frame: bytes) -> bytes:
+    """Protect exactly one delimited v2 frame on a physical 8N1 UART."""
+    if not frame.endswith(b"\0") or len(frame) > MAX_FRAME + MAX_FRAME // 254 + 2:
+        raise ProtocolError("UART requires a complete Agent v2 frame")
+    raw = cobs_decode(frame[:-1])
+    if raw is None or parse_frame(raw) is None:
+        raise ProtocolError("Invalid Agent v2 UART frame")
+    # CRC-16/CCITT-FALSE, little-endian trailer inside the COBS envelope.
+    return cobs_encode(raw + struct.pack("<H", crc_hqx(raw, 0xffff)))
+
+
+def uart_decode(raw: bytes) -> bytes | None:
+    """Validate one COBS-decoded UART payload before dispatch or correlation."""
+    if not HEADER_SIZE + UART_CRC_SIZE <= len(raw) <= UART_MAX_FRAME:
+        return None
+    body = raw[:-UART_CRC_SIZE]
+    expected, = struct.unpack_from("<H", raw, len(body))
+    if crc_hqx(body, 0xffff) != expected or parse_frame(body) is None:
+        return None
+    return body

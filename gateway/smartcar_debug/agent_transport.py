@@ -1,4 +1,4 @@
-"""One Agent v2 session shared by USB CDC and local Linux applications.
+"""One Agent v2 session for USB CDC, UART, SPI and local applications.
 
 Transports own byte I/O only. Framing, response correlation, negotiation,
 sampling, logs and once-only commands have a single implementation.
@@ -7,6 +7,7 @@ sampling, logs and once-only commands have a single implementation.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+import os
 import asyncio
 from collections import Counter, deque
 from dataclasses import dataclass
@@ -16,6 +17,8 @@ import time
 from uuid import uuid4
 
 from . import agent_protocol as wire
+from .chip_profile import serial_profile
+from .link_budget import LinkMeter
 from .images import ImageAssembler
 from .index import Variable
 
@@ -43,6 +46,13 @@ def _grouped(desired):
 class AgentTransport(ABC):
     protocol = wire.PROTOCOL_VERSION
     expected_build_id = None
+    budget = None
+
+    @property
+    def link_budget(self):
+        if self.budget is None:
+            return None
+        return self.budget.describe(_grouped(self.current), max_groups=self.max_groups or 4)
 
     def __init__(self):
         self.loop = asyncio.get_running_loop()
@@ -106,6 +116,8 @@ class AgentTransport(ABC):
         try:
             frame = await self.command(wire.CMD_HELLO, expect=wire.CMD_CAPS)
         except TimeoutError as exc:
+            if self.budget and self.budget.baud:
+                raise ValueError("UART 握手失败，请核对波特率、8N1、接线及固件 UART CRC 模式") from exc
             raise ValueError("设备没有响应 v2 直握手，请检查连接和 Agent 版本") from exc
         if len(frame) != wire.CAPS.size:
             raise ValueError("Agent v2 能力帧长度错误")
@@ -130,7 +142,7 @@ class AgentTransport(ABC):
         self.online = False
         for _, _, _, future in self.pending.values():
             if not future.done():
-                future.set_exception(ConnectionError("设备连接已断开"))
+                future.set_exception(ConnectionError(getattr(self, "last_error", "") or "设备连接已断开"))
 
     def _receive(self, frames):
         if not self.online:
@@ -207,6 +219,11 @@ class AgentTransport(ABC):
             self.counters[command] += 1
             try:
                 await self._send(data, deadline=deadline)
+                if self.budget and self.budget.baud:
+                    # pyserial.write can finish before bytes leave the FIFO.
+                    # Keep the usual processing timeout plus physical wire time.
+                    reply = wire.MAX_FRAME + 3 if expect is not None else 10
+                    timeout += (len(data) + reply + 2 * wire.UART_CRC_SIZE) * 10 / self.budget.baud
                 return await asyncio.wait_for(future, timeout)
             finally:
                 self.pending.pop(request, None)
@@ -318,6 +335,10 @@ class AgentTransport(ABC):
         grouped = _grouped(desired)
         if len(grouped) > self.max_groups:
             raise ValueError("超过设备周期组容量")
+        if self.budget:
+            # All consumers have been merged by now. Check before clearing any
+            # live group so an invalid plan cannot disturb the active stream.
+            self.budget.describe(grouped, max_groups=self.max_groups, check=True)
         try:
             await self._configure_groups(grouped)
         except (OSError, TimeoutError, asyncio.CancelledError):
@@ -446,3 +467,30 @@ class AgentTransport(ABC):
                 await asyncio.gather(self.heartbeat, return_exceptions=True)
                 self.heartbeat = None
             await self._close_link()
+
+
+class McuTransport(AgentTransport):
+    """Physical MCU links share trusted identity and address checks."""
+
+    def __init__(self, target=None):
+        super().__init__()
+        if target is None:
+            target = serial_profile()
+        elif "SMARTCAR_PORT_PROFILE" in os.environ:
+            raise ValueError("请在 SMARTCAR_PORT_PROFILE 与 [serial_target] 中只指定一种芯片配置")
+        self.meter = LinkMeter()
+        self.target = target
+        self.expected_build_id = target.build_id
+        self.arch = target.arch
+
+    @property
+    def link_stats(self):
+        return self.meter.snapshot()
+
+    @property
+    def profile(self):
+        return self.target
+
+    def validate_variable(self, variable, write=False):
+        if not self.target.allows(variable.address, variable.size):
+            raise ValueError("变量地址不在目标 Agent 的允许区间")

@@ -2,7 +2,7 @@
   "name": "elf-address-viewer",
   "displayName": "SmartCar · 设备调试与 ELF 地址",
   "description": "通过 SmartCar 网关调试本机和远程设备，查看 ELF 地址、日志与监听方案，使用 AI 补全变量标注。",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "publisher": "local-dev",
   "engines": {
     "vscode": "^1.85.0"
@@ -85,7 +85,7 @@
       },
       {
         "command": "rt1064Agent.gateway.connect",
-        "title": "SmartCar: 扫描并连接本机串口",
+        "title": "SmartCar: 扫描并连接本机串口（USB CDC / UART）",
         "icon": "$(plug)"
       },
       {

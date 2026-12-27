@@ -52,15 +52,16 @@ test("extension commands, multi-group Watch and reconnect",async t=>{
   const device={device_id:key,session_id:"s",active_index:index.digest,online:true,name:port.name,min_period:1,writes:{}};
   const snap={selected:key,revision:0,devices:[device],watch:{[key]:{}},plots:{},
     device_schemes:{[key]:{active:"tuning",names:["tuning"]}}};
-  const temp={},permissions=[];
+  const temp={},permissions=[],connections=[];
+  const health={service:"smartcar-debug",api_version:1,mode:"host",mcu_handshake:"v2-direct",watch_schemes:true};
   global.fetch=async(url,opts)=>{
     const api=url.split("/api/v1/")[1],body=opts?.body?JSON.parse(opts.body):null;
     const reply=json=>({ok:true,json:async()=>json});
-    if(api==="health")return reply({service:"smartcar-debug",api_version:1,mode:"host",mcu_handshake:"v2-direct",watch_schemes:true});
+    if(api==="health")return reply(health);
     if(api.startsWith("indexes/"))return reply(index);
     if(api.startsWith("logs?"))return reply({device_id:key,session_id:"s",sites:[{id:1,source:"main.c",line:2}],temporary:[],persistent:[]});
     if(api==="ports")return reply([port]);
-    if(api==="connect"){calls.push(api);return reply({...snap,connected_device:key});}
+    if(api==="connect"){connections.push(body);calls.push(api);return reply({...snap,connected_device:key});}
     if(api!=="workspace")return reply({});
     if(body?.action==="mcp_permission"){
       permissions.push(body);
@@ -167,6 +168,41 @@ test("extension commands, multi-group Watch and reconnect",async t=>{
   assert.ok(menus[0].some(item=>item.label==="重连 "+edge.name));
   assert.match(menus[1][0].detail,/COM12/);
   assert.equal(calls.filter(x=>x==="connect").length,3);
+  // A legacy Host does not receive transport or a fictional CDC baud.
+  assert.deepEqual(connections.at(-1),{stable_id:port.stable_id,port:port.port});
+  health.capabilities=["serial","uart"];
+  const selectMode=mode=>async items=>{
+    const chosen=items.find(i=>i.transport===mode);
+    if (chosen) {
+      assert.deepEqual(items.map(i=>i.transport),["usb_cdc","uart"]);
+      assert.match(items[0].detail,/旧版裸 v2/);
+      assert.match(items[1].detail,/CRC-16\/CCITT-FALSE.*MCU 固件/);
+    }
+    return chosen || items[0];
+  };
+  mock.window.showQuickPick=selectMode("usb_cdc");
+  await h.connect();
+  assert.deepEqual(connections.at(-1),{stable_id:port.stable_id,port:port.port,transport:"usb_cdc"});
+  mock.window.showQuickPick=selectMode("uart");
+  mock.window.showInputBox=async form=>{
+    assert.match(form.title,/UART 8N1/);
+    assert.match(form.prompt,/CRC.*旧版裸 v2.*USB CDC/);
+    for(const bad of ["","1200.5","0x10000","1e5","4000001","1199"])assert.match(form.validateInput(bad),/1200/);
+    for(const good of ["1200","4000000","1300000"])assert.equal(form.validateInput(good),undefined);
+    return "1300000";
+  };
+  await h.connect();
+  assert.deepEqual(connections.at(-1),{stable_id:port.stable_id,port:port.port,transport:"uart",baud:1300000});
+  const count=connections.length;
+  mock.window.showInputBox=async()=>undefined;
+  await h.connect();
+  mock.window.showInputBox=async()=>"0";
+  await assert.rejects(h.connect(),/1200/);
+  mock.window.showInputBox=async()=>{health.capabilities=["serial"];return "115200";};
+  await assert.rejects(h.connect(),/更新网关/);
+  await assert.rejects(h.openPort(port,health,"spi"),/只支持/);
+  assert.equal(connections.length,count);
+  delete mock.window.showInputBox;
   mock.window.showQuickPick=pick;
   snap.selected=key;
   snap.devices.pop();

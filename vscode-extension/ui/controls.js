@@ -46,16 +46,23 @@ window.createSmartCarControls = function({box, el, button, field, hint, check}) 
       age.dataset.age = "1";
       const transport = s.transportLabel || (t.source === "remote" ? "远程车端" : t.transport || "本机设备");
       wrap.append(box("tools device-state",hint(transport + (s.protocol ? " · v" + s.protocol : "")),age));
+      const budget = s.online && s.linkBudget;
+      if (budget?.rate || budget?.remaining) {
+        const line = el("div",budget.low ? "hint warning" : "hint",
+          [budget.rate,budget.remaining].filter(Boolean).join(" · "));
+        if (budget.used) line.title = "采样用量 " + budget.used;
+        wrap.append(line);
+      }
     }
     const actions = box("tools connection-actions");
     if (!s.device) {
-      actions.append(button("扫描串口","connect","primary","扫描并连接本机串口",s.connecting),
+      actions.append(button("扫描串口","connect","primary","扫描本机串口，可选 USB CDC 或 UART 8N1",s.connecting),
         button("加入远程车端","joinEdge","secondary","添加或连接已保存的车端网关",s.connecting));
       if (s.connected) actions.append(button("选择设备","select","link","切换到已知设备"));
     } else {
       if (!s.online) actions.append(button("重新连接","device","primary","重连 "+s.device,s.connecting));
       actions.append(button("切换设备","select","link","选择其他设备或重连离线设备",s.connecting),
-        button("管理连接","portMenu","link","连接串口、加入车端或断开当前设备",s.connecting));
+        button("管理连接","portMenu","link","连接 USB CDC 或 UART、加入车端或断开当前设备",s.connecting));
     }
     const error = s.connectionError || t.error;
     if (error) wrap.append(el("div","connection-error",error));
@@ -86,7 +93,8 @@ window.createSmartCarControls = function({box, el, button, field, hint, check}) 
     const source = s.registered ? (s.bound ? "程序已注册变量" : "等待程序注册") : s.bound ? "索引已绑定" : t.index || "未绑定索引";
     details.append(el("summary","","设备详情 · " + source));
     const rows = {
-      "连接方式":t.transport, "网关":t.mode, "链路":t.link, "采样":t.sample, "托管":t.managed,
+      "连接方式":s.transportLabel || t.transport, "网关":t.mode, "链路":t.link, "采样":t.sample, "托管":t.managed,
+      "采样用量":s.online ? s.linkBudget?.used || undefined : undefined,
       "暂停":t.paused == null ? null : t.paused ? "是" : "否",
       "下次重试":t.retry ? new Date(t.retry).toLocaleString() : null,
       "降级原因":t.reason, "索引":t.digest, "构建":t.build, "能力":(t.capabilities || []).join(" · ")

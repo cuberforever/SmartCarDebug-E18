@@ -1,0 +1,32 @@
+# Linux Edge controls the clock. The MCU is a full-duplex SPI target.
+# Requires the optional Python spidev package and an enabled /dev/spidevB.D.
+# Reserve the chip select for debugging and grant the service account access.
+mode = "edge"
+edge_id = "car-01"
+name = "一号车 · SPI"
+data_dir = "/var/lib/smartcar-debug"
+edge_web = "off"
+trigger_enabled = false
+listen = "127.0.0.1"
+port = 8765
+
+# For a second Linux application device, enable both settings here.
+# two_devices = true
+# local_socket = "/run/smartcar-debug/agent.sock"
+
+# For PC access, configure the LAN address, TLS and a pairing hash.
+# tls_cert = "/etc/smartcar-debug/car-01.crt"
+# tls_key = "/etc/smartcar-debug/car-01.key"
+
+[spi]
+bus = 0                 # /dev/spidev0.0
+device = 0              # chip select
+mode = 0                # 8 bits per word, MSB first
+speed_hz = 4000000      # start conservatively and test the actual board
+poll_us = 1000          # minimum CS-high interval AFTER each 512-byte slot
+
+[pairing]
+# pc-host = "<64 lowercase hexadecimal characters of the token SHA-256>"
+
+# Omit serial_port, serial_transport and baud. The [serial_target] policy
+# still applies to the MCU. See edge.toml.example for non-RT1064 profiles.

@@ -1,4 +1,4 @@
-"""VS Code / Codex stdio launcher for the repository's unmodified MCP server."""
+"""Run the installed MCP module or an explicitly selected source checkout."""
 import os
 from pathlib import Path
 import subprocess
@@ -8,14 +8,35 @@ import time
 
 
 def main():
-    root, disabled = map(Path, sys.argv[1:3])
+    if len(sys.argv) < 3:
+        print("Expected --installed or a source root, then the disable marker", file=sys.stderr)
+        return 2
+    source, disabled = sys.argv[1], Path(sys.argv[2])
     if disabled.exists():
         print("SmartCar MCP disabled in VS Code", file=sys.stderr)
         return 1
-    env = dict(os.environ, PYTHONPATH=str(root / "gateway"), PYTHONUTF8="1")
+
+    command = [sys.executable, "-I", "-B", "-X", "utf8"]
+    if source == "--installed":
+        root = Path(__file__).resolve().parent
+        command.extend(["-m", "smartcar_debug.mcp_server"])
+    else:
+        # Preserve existing Codex commands. Only this explicit path may take
+        # priority over site-packages, never the caller's cwd or PYTHONPATH.
+        root = Path(source)
+        package = root / "gateway" / "smartcar_debug"
+        if not root.is_absolute() or not all(
+            (package / name).is_file() for name in ("__init__.py", "mcp_server.py")
+        ):
+            print("Invalid SmartCar gateway source directory", file=sys.stderr)
+            return 2
+        command.extend([
+            "-c", "import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); "
+            "runpy.run_module('smartcar_debug.mcp_server', run_name='__main__', alter_sys=True)",
+            str(package.parent),
+        ])
     child = subprocess.Popen(
-        [sys.executable, "-B", "-P", "-m", "smartcar_debug.mcp_server", *sys.argv[3:]],
-        stdin=subprocess.PIPE, env=env, cwd=root, bufsize=0,
+        [*command, *sys.argv[3:]], stdin=subprocess.PIPE, cwd=root, bufsize=0,
     )
 
     def relay():

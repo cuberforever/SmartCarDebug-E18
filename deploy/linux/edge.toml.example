@@ -13,6 +13,10 @@ listen = "127.0.0.1"
 port = 8765
 data_dir = "/var/lib/smartcar-debug"
 # Replace with the stable /dev/serial/by-id/... path that resolves to the E18 CDC port.
+# USB CDC is the default. For UART set serial_transport = "uart" and match
+# baud to the board. For SPI replace these three lines with [spi] at the end
+# of the file, using spi.toml.example as a guide.
+serial_transport = "usb_cdc"
 serial_port = "/dev/serial/by-id/REPLACE_WITH_ACTUAL_DEVICE"
 baud = 115200
 # For a real vehicle, also register a firmware handler and implement interlocks.

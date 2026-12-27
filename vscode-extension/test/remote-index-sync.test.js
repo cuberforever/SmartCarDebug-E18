@@ -298,7 +298,7 @@ test("one Edge address adds both MCU and Linux and the existing picker switches 
   assert.equal(host.latest.k1,57);
   assert.match(status.at(-1),/2 台设备.*切换设备/);
   await host.select();
-  assert.equal(picks.find(i=>i.device.device_id===mcu.device_id).description,"远程车端 · MCU");
+  assert.equal(picks.find(i=>i.device.device_id===mcu.device_id).description,"远程车端 · MCU · USB CDC");
   assert.equal(picks.find(i=>i.device.device_id===linux.device_id).description,"远程车端 · Linux 程序");
   assert.equal(host.selected().session_id,linux.session_id);
   assert.equal(host.index.digest,linuxIndex.digest);

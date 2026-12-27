@@ -160,6 +160,16 @@ def _single_app(settings, *, companion=None, targets=None, target_path=""):
 
     @app.get("/api/v1/health")
     async def health(request: Request):
+        if settings.demo:
+            links = ["mock"]
+        elif settings.local_socket:
+            links = ["local_socket"]
+        elif settings.spi:
+            links = ["spi"]
+        elif settings.mode == "host" or settings.serial_transport == "uart":
+            links = ["serial", "uart"]
+        else:
+            links = ["serial"]
         ca_loaded = False
         if settings.remote_ca:
             try:
@@ -173,7 +183,7 @@ def _single_app(settings, *, companion=None, targets=None, target_path=""):
                     version=__version__, config_path=settings.config_path, web_ui=settings.web_ui,
                     tls=bool(settings.tls_cert), remote_ca=ca_loaded,
                     managed=bench.managed_view(),
-                    capabilities=["indexes", "mock" if settings.demo else ("local_socket" if settings.local_socket else "serial"),
+                    capabilities=["indexes", *links,
                                   "workbench", "workspace" if settings.mode == "host" else "vehicle",
                                   "schemes", "groups", "demand", "flash_records", "flash_boot_list",
                                   "scheme_export", "scheme_import", "reconnect",
@@ -222,16 +232,23 @@ def _single_app(settings, *, companion=None, targets=None, target_path=""):
     @app.get("/api/v1/ports")
     async def port_list(request: Request):
         require_local(request)
-        return [] if settings.demo or settings.local_socket else await asyncio.to_thread(ports)
+        return [] if settings.demo or settings.local_socket or settings.spi else await asyncio.to_thread(ports)
 
     @app.post("/api/v1/connect")
     async def connect(request: Request):
         require_edit(request)
         command = await read_command(request)
-        if settings.mode == "edge" and (not settings.serial_port or command.get("port") != settings.serial_port):
-            raise HTTPException(403, "Edge 只连接部署时明确配置的串口")
+        if settings.mode == "edge" and (
+            not settings.serial_port or command.get("port") != settings.serial_port
+            or command.get("transport", settings.serial_transport) != settings.serial_transport
+            or command.get("baud", settings.baud) != settings.baud
+        ):
+            raise HTTPException(403, "Edge 只连接部署时明确配置的串口、类型和波特率")
+        if "transport" in command and command["transport"] not in ("usb_cdc", "uart"):
+            raise HTTPException(422, "请选择 USB CDC 或 UART。SPI 只能在 Linux Edge 配置")
         try:
-            return await bench.connect_serial(command.get("stable_id"), command.get("port"), command.get("baud"))
+            return await bench.connect_serial(command.get("stable_id"), command.get("port"), command.get("baud"),
+                                              transport=command.get("transport"))
         except (ValueError, OSError, TimeoutError) as exc:
             raise HTTPException(422, str(exc) or "设备连接超时") from exc
 
@@ -275,6 +292,7 @@ def _single_app(settings, *, companion=None, targets=None, target_path=""):
                                 .get("param_flash", getattr(unit.backend, "features", 0) & 4)),
             "image": bool(getattr(unit.backend, "image_supported", False)),
             "transport": unit.transport,
+            "source_transport": unit.source_transport,
         }
 
     @app.post("/api/v1/devices/{device_id}/reconnect")

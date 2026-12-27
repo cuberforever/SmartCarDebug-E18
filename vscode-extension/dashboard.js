@@ -6,7 +6,7 @@ const {AnnotationPanels} = require("./annotation-panels");
 const {DashboardLogs,matchesLog} = require("./dashboard-logs");
 const {DashboardFlash} = require("./dashboard-flash");
 const {matchesSource} = require("./source-paths");
-const {transportLabel} = require("./device-labels");
+const {transportLabel, sampleBudget} = require("./device-labels");
 const {registeredDevice} = require("./index-locations");
 const plansModel = require("./watch-model");
 const id = "smartcar.debug";
@@ -515,7 +515,8 @@ class Dashboard {
     if(!this.visible&&!requestingView)return;
     const state={scope,mcp:h.mcp?.summary(),...annotations,revision:snap?.revision,edge:d?.edge_revision,connected:!!snap,connecting:h.connecting,
       device:d?.name || d?.device_id,online:!!d?.online,bound:!!d?.active_index && d.active_index===h.index?.digest,
-      transportLabel:d && transportLabel(d),registered:registeredDevice(d,h.index),connectionError:h.connectionError,
+      transportLabel:d && transportLabel(d),linkBudget:sampleBudget(d),
+      registered:registeredDevice(d,h.index),connectionError:h.connectionError,
       importAfterBuild:h.buildImport?.mode() || "ask",
       buildImportSummary:h.buildImport?.summary?.() || "",
       trusted:vscode.workspace.isTrusted !== false,slots:d?.slots,minimum:d?.min_period||20,

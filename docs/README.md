@@ -1,6 +1,9 @@
 # 开发文档
 
-网关 1.2.1 与 VS Code 1.8.0 的常用入口
+- [USB CDC、UART 和 Linux SPI](porting/mcu-links.md)
+- [精简总包的构建与验收](release-package.md)
+
+网关 1.3.0 与 VS Code 1.9.0 的常用入口
 
 - [MDK 编译通知和离线导入](../README.md#mdk-编译后导入)
 - [电脑 Host 的云模型设置](../README.md#用电脑上的云模型标注变量)

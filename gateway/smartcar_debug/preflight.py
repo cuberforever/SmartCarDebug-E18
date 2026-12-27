@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import ipaddress
+import importlib.util
+import sys
 import os
 from pathlib import Path
 import re
@@ -193,7 +195,25 @@ def check_settings(settings: Settings) -> dict:
                 add("local_socket", "error", "当前服务账户无法连接 Unix socket")
             else:
                 add("local_socket", "ok", "已找到同机车控程序的 socket")
-        if not settings.demo and (not settings.local_socket or settings.two_devices):
+        if settings.spi:
+            bus = settings.spi
+            device = Path(bus.path)
+            if not sys.platform.startswith("linux"):
+                add("spi", "error", "SPI 主机需要 Linux Edge 和 spidev")
+            else:
+                if importlib.util.find_spec("spidev") is None:
+                    add("spi_driver", "error", "请在网关 Python 环境安装 spidev 或 smartcar-debug[spi]")
+                if device.is_symlink() or (device.exists() and not device.is_char_device()):
+                    add("spi_device", "error", f"{device} 必须是 spidev 字符设备")
+                elif not device.exists():
+                    add("spi_device", "warn", f"未找到 {device}，请检查板级设备树和 spidev 驱动")
+                elif not os.access(device, os.R_OK | os.W_OK):
+                    add("spi_access", "error", f"当前账户没有 {device} 的读写权限")
+                else:
+                    add("spi_device", "ok", f"{device} · 模式 {bus.mode} · {bus.speed_hz} Hz · 间隔 {bus.poll_us} µs")
+        elif not settings.demo and (not settings.local_socket or settings.two_devices):
+            if settings.serial_transport == "uart":
+                add("uart", "info", f"UART {settings.baud} 8N1，周期采样预算 {settings.baud * 3 // 40} B/s")
             serial_port = settings.serial_port
             if not serial_port:
                 add("serial_port", "error", "Edge 未配置 serial_port")

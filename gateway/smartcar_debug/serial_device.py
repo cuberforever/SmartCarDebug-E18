@@ -14,8 +14,8 @@ import serial
 from serial.tools import list_ports
 
 from . import agent_protocol as wire
-from .agent_transport import AgentTransport, Rejected
-from .chip_profile import serial_profile
+from .agent_transport import McuTransport, Rejected
+from .link_budget import LinkBudget
 
 __all__ = ["SerialTransport", "Rejected", "ports", "stable_id", "resolve_port"]
 
@@ -56,37 +56,29 @@ def resolve_port(entries, port_id, path, *, configured=False):
     return matches[0]
 
 
-class SerialTransport(AgentTransport):
+class SerialTransport(McuTransport):
     transport = "usb_cdc"
 
-    def __init__(self, device, baud, *, target=None):
-        super().__init__()
-        if target is None:
-            target = serial_profile()
-        elif "SMARTCAR_PORT_PROFILE" in os.environ:
-            raise ValueError("请在 SMARTCAR_PORT_PROFILE 与 [serial_target] 中只指定一种芯片配置")
-        self.target = target
-        self.expected_build_id = target.build_id
-        self.arch = target.arch
+    def __init__(self, device, baud, *, target=None, transport="usb_cdc"):
+        super().__init__(target)
+        if transport not in ("usb_cdc", "uart") or type(baud) is not int or not 1200 <= baud <= 4_000_000:
+            raise ValueError("请选择 USB CDC 或 UART 8N1 及有效波特率")
+        self.transport = transport
         self.path = device
         self.baud = baud
+        self.budget = LinkBudget.uart(baud) if transport == "uart" else None
         self.serial = None
         self.worker = None
         self.closed = threading.Event()
 
-    @property
-    def profile(self):
-        return self.target
-
-    def validate_variable(self, variable, write=False):
-        if not self.target.allows(variable.address, variable.size):
-            raise ValueError("变量地址不在目标 Agent 的允许区间")
-
     def _open(self):
-        connection = serial.Serial(self.path, self.baud, timeout=0.025, write_timeout=0.25,
+        write_timeout = 0.25
+        if self.transport == "uart":
+            write_timeout += (wire.UART_MAX_FRAME + 3) * 10 / self.baud
+        connection = serial.Serial(self.path, self.baud, timeout=0.025, write_timeout=write_timeout,
                                    exclusive=True if os.name != "nt" else None)
         try:
-            if self.target.wake_cdc:
+            if self.transport == "usb_cdc" and self.target.wake_cdc:
                 wire.wake_cdc_port(connection)
         except BaseException:
             connection.close()
@@ -107,6 +99,8 @@ class SerialTransport(AgentTransport):
 
     async def _send(self, data, *, deadline=None):
         connection = self.serial
+        if self.transport == "uart":
+            data = wire.uart_encode(data)
 
         def write_once():
             # Executor congestion must never turn an expired unlock into a
@@ -115,18 +109,29 @@ class SerialTransport(AgentTransport):
                 raise ConnectionError("设备连接已断开")
             if deadline is not None and time.monotonic() >= deadline:
                 raise ValueError("解锁已过期，请重新解锁")
-            if connection.write(data) != len(data):
+            sent = connection.write(data)
+            self.meter.record(tx=sent or 0)
+            if sent != len(data):
                 raise ConnectionError("串口未完整写入")
 
         await asyncio.to_thread(write_once)
 
     def _read(self, connection):
-        decoder = wire.CobsDecoder()
+        uart = self.transport == "uart"
+        decoder = wire.CobsDecoder(wire.UART_MAX_FRAME if uart else wire.MAX_FRAME)
         try:
             while not self.closed.is_set():
                 data = connection.read(connection.in_waiting or 1)
-                if data and (frames := decoder.feed(data)):
-                    self.loop.call_soon_threadsafe(self._receive, frames)
+                if data:
+                    frames = decoder.feed(data)
+                    if uart and frames:
+                        valid = [body for raw in frames if (body := wire.uart_decode(raw)) is not None]
+                        if len(valid) != len(frames):
+                            self.counters["uart_invalid_frames"] += len(frames) - len(valid)
+                        frames = valid
+                    self.meter.record(rx=len(data), frames=len(frames))
+                    if frames:
+                        self.loop.call_soon_threadsafe(self._receive, frames)
         except (OSError, serial.SerialException):
             if not self.closed.is_set():
                 self.loop.call_soon_threadsafe(self._lost)

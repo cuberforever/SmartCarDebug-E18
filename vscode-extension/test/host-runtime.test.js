@@ -56,12 +56,50 @@ test("settings recognize home, trusted workspace, spaces and platform-specific a
 test("Python discovery prefers configured interpreters, then venv, then platform defaults",async()=>{
   const env={VIRTUAL_ENV:"/opt/car"};
   assert.deepEqual(await pythonCandidates("./tools/python",{...linux,env}),
-    [linux.folder+"/tools/python","/opt/car/bin/python",linux.folder+"/.venv/bin/python","python3","python"]);
+    [linux.folder+"/tools/python","/opt/car/bin/python",linux.folder+"/.venv/bin/python",linux.folder+"/Gateway/.venv/bin/python","python3","python"]);
   assert.deepEqual(await pythonCandidates("python",{...linux,trusted:false}),["python3","python"]);
   const win = {platform:"win32",env:{LOCALAPPDATA:"C:\\Local"},home:"C:\\Users\\A",trusted:false,
     readdir:async()=>["Python39","Python314","Docs"].map(name=>({name,isDirectory:()=>true}))};
   assert.deepEqual(await pythonCandidates("python",win),[
     "C:\\Local\\Programs\\Python\\Python314\\python.exe","C:\\Local\\Programs\\Python\\Python39\\python.exe","python","python3"]);
+});
+
+test("the release root and its Gateway folder discover the same environment on Linux and Windows",async()=>{
+  for(const folder of [linux.folder,linux.folder+"/Gateway"]){
+    const candidates=await pythonCandidates("python",{...linux,folder});
+    assert(candidates.includes(linux.folder+"/Gateway/.venv/bin/python"));
+    assert(!candidates.some(path=>path.includes("Gateway/Gateway")));
+  }
+  const win={platform:"win32",env:{},trusted:true,folder:"C:\\Vehicle kit"};
+  const python="C:\\Vehicle kit\\Gateway\\.venv\\Scripts\\python.exe";
+  assert((await pythonCandidates("python",win)).includes(python));
+  assert((await pythonCandidates("python",{...win,folder:win.folder+"\\Gateway"})).includes(python));
+  assert(!(await pythonCandidates("python",{...win,trusted:false})).includes(python));
+});
+
+test("isolated MCP discovery does not treat a source-only interpreter as an installed gateway",async()=>{
+  const calls=[];
+  const {runtime}=fixture({adapters:{execFile:(python,args,options,done)=>{
+    calls.push({python,args,options});
+    if (!python.includes("/Gateway/")) return done(new Error("missing MCP module"));
+    done(null,"/opt/demo/bin/python\n");
+  }}});
+  assert.equal(await runtime.gatewayPython("python",{mcp:true}),"/opt/demo/bin/python");
+  assert.equal(calls.length,2);
+  assert(calls.every(c=>c.args.includes("-I")&&c.args.includes("-c")&&!c.options.shell));
+  assert(calls[0].args.at(-1).includes("import smartcar_debug.mcp_server"));
+});
+
+test("Host, offline index and explicit source MCP probe their actual entry modules",async()=>{
+  const {runtime,probes}=fixture();
+  await runtime.gatewayPython("python");
+  await runtime.gatewayPython("python",{offline:true});
+  const source="/src/车队 A";
+  await runtime.gatewayPython("python",{mcp:true,source});
+  assert(probes[0][1].at(-1).includes("import smartcar_debug.__main__"));
+  assert(probes[1][1].at(-1).includes("import smartcar_debug.index"));
+  assert(probes[2][1].at(-2).includes("import smartcar_debug.mcp_server"));
+  assert.equal(probes[2][1].at(-1).replaceAll("\\","/"),source+"/gateway");
 });
 
 test("concurrent actions start one loopback Host without a shell and pass TOML paths as a single argument",async()=>{
@@ -184,6 +222,30 @@ test("registered Linux indexes show slots and never the numeric wire offset as a
   const state=statusBarState({device:remote,health:host});
   assert.match(state.tooltip,/注册/);
   assert.doesNotMatch(state.text,/undefined|串口/);
+});
+
+
+test("串口与车端 SPI 连接文案区分来源，采样预算使用网关回报的实际速率",()=>{
+  const {sampleBudget}=require("../device-labels");
+  const d={online:true,name:"一号车",source:"remote",transport:"remote",source_transport:"uart",link_budget:{
+    transport:"uart",baud:921600,utilization:0.75,sample_frames_per_second:86,max_frames_per_second:null,
+    sample_bytes_per_second:30000,max_bytes_per_second:40000}};
+  assert.equal(transportLabel(d),"远程车端 · MCU · UART");
+  assert.deepEqual(sampleBudget(d),{rate:"921600 baud · 8N1",remaining:"采样余量 25%",low:false,
+    used:"30,000 / 40,000 B/s · 86 帧/s"});
+  assert.match(statusBarState({device:d}).tooltip,/采样余量 25%/);
+  Object.assign(d,{source_transport:"spi",link_budget:{...d.link_budget,transport:"spi",
+    speed_hz:8000000,poll_us:500,max_frames_per_second:100,utilization:0.94}});
+  assert.equal(transportLabel(d),"远程车端 · MCU · SPI");
+  const spi=sampleBudget(d);
+  assert.equal(spi.rate,"8 MHz · 轮询 500 µs");
+  assert.match(spi.used,/86 \/ 100 帧\/s/);
+  assert(spi.low);
+  assert(!sampleBudget({...d,online:false}));
+  assert(!sampleBudget({...d,link_budget:null}));
+  assert.equal(transportLabel({transport:"usb_cdc"}),"本机 · USB CDC");
+  assert.equal(transportLabel({transport:"serial"}),"本机串口");
+  assert(!registeredDevice(d));
 });
 
 test("offline inspection runs the packaged parser without contacting a Host or starting a service",async()=>{

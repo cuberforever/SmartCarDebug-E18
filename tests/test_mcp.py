@@ -471,6 +471,46 @@ class QueryTests(McpCase):
             finally:
                 toolkit.close()
 
+    def test_explicit_uart_connect_requires_new_gateway_and_forwards_the_baud(self):
+        client = StubGatewayClient({
+            ("GET", "/api/v1/health"): {"capabilities": ["serial", "uart"]},
+            ("POST", "/api/v1/connect"): {"connected_device": "serial-a"},
+        })
+        args = dict(action="connect", stable_id="usb-identity", port="COM42", baud=230400, transport="uart")
+        with tempfile.TemporaryDirectory() as directory:
+            toolkit = McpToolkit(client, client_id="bus-test", audit_path=str(Path(directory) / "audit.jsonl"))
+            try:
+                result = toolkit.call_tool("smartcar_control_device", args)
+                self.assertEqual(result["result"]["connected_device"], "serial-a")
+                self.assertEqual(client.calls[-1]["body"], {k: v for k, v in args.items() if k != "action"})
+                client.responses["GET", "/api/v1/health"] = {"capabilities": ["serial"]}
+                for overrides in ({}, {"transport": "spi"}, {"baud": False}, {"action": "recover"}):
+                    self.assertToolError("INVALID_ARGUMENT", toolkit.call_tool,
+                                         "smartcar_control_device", dict(args, **overrides))
+                self.assertEqual(sum(call["method"] == "POST" for call in client.calls), 1)
+            finally:
+                toolkit.close()
+
+    def test_remote_spi_device_reports_source_and_link_limits(self):
+        client = StubGatewayClient({
+            ("GET", "/api/v1/health"): {"mode": "host", "version": "1.3.0"},
+            ("GET", "/api/v1/workspace"): {"selected": "edge-mcu", "devices": [{
+                "device_id": "edge-mcu", "session_id": "new", "name": "MCU", "online": True,
+                "transport": "remote", "source_transport": "spi",
+                "link_budget": {"max_bytes_per_second": 185276},
+                "link_stats": {"rx_bytes_per_second": 4810},
+            }]},
+        })
+        with tempfile.TemporaryDirectory() as directory:
+            toolkit = McpToolkit(client, client_id="bus-test", audit_path=str(Path(directory) / "audit.jsonl"))
+            try:
+                row = toolkit.call_tool("smartcar_list_devices", {})["devices"][0]
+                self.assertEqual(row["source_transport"], "spi")
+                self.assertEqual(row["link_budget"]["max_bytes_per_second"], 185276)
+                self.assertEqual(row["link_stats"]["rx_bytes_per_second"], 4810)
+            finally:
+                toolkit.close()
+
     def test_registered_device_reports_source_and_rejects_firmware_replacement(self):
         with demo_gateway() as (app, client, toolkit, _):
             unit = app.state.bench.devices["demo-a"]

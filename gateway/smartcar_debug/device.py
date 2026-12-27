@@ -118,7 +118,11 @@ class Device:
         else:
             sample_state = "waiting" if self.has_demand else "idle"
             link_state = "online"
-        last_error = self.last_error or (getattr(unit, "last_error", "") if isinstance(unit, RemoteTransport) else "")
+        last_error = self.last_error or getattr(unit, "last_error", "")
+        budget = (unit.remote.get("link_budget") if isinstance(unit, RemoteTransport)
+                  else getattr(unit, "link_budget", None))
+        stats = (unit.remote.get("link_stats") if isinstance(unit, RemoteTransport)
+                 else getattr(unit, "link_stats", None))
         return dict(device_id=self.key, name=self.name, session_id=unit.session, build_id=unit.build_id,
                     online=unit.online, simulated=isinstance(unit, MockTransport),
                     active_index=self.index["digest"] if self.index else None, protocol=unit.protocol,
@@ -126,6 +130,8 @@ class Device:
                     counters=dict(unit.counters), writes=self.writes, image=getattr(unit, "image_supported", False),
                     firmware_stats=getattr(unit, "firmware_stats", {}), param_flash=param_flash,
                     transport=self.transport, source_transport=self.source_transport,
+                    link_budget=budget if isinstance(budget, dict) else None,
+                    link_stats=stats if isinstance(stats, dict) else None,
                     link_state=link_state, sample_state=sample_state,
                     last_sample_age_ms=age_ms, last_error=last_error,
                     source="remote" if isinstance(unit, RemoteTransport) else "local",

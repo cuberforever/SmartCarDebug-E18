@@ -21,6 +21,7 @@ PACKAGE = ROOT / "gateway/smartcar_debug"
 EPOCH = 946684800  # 2000-01-01, reproducible wheel and archive timestamps.
 BUNDLE_FILES = (
     "deploy/linux/edge.toml.example", "deploy/linux/local.toml.example",
+    "deploy/linux/uart.toml.example", "deploy/linux/spi.toml.example",
     "deploy/linux/host.toml.example", "deploy/linux/two-devices.toml.example",
     "deploy/linux/smartcar-debug.service", "deploy/linux/smartcar-local.service",
     "docs/porting/orangepi-deploy-checklist.md", "docs/porting/orangepi.txt",

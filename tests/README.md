@@ -1,6 +1,14 @@
 # 上位机回归测试
 
-## 1.2.1 验证入口
+## 1.3.0 验证入口
+
+UART、SPI、USB CDC 和发行包专项在仓库根目录运行。实体链路使用临时 C 程序、管道和 Linux 伪终端，不访问实车。
+
+```sh
+python -m unittest discover -s tests -p "test_*stream*.py"
+python -m unittest discover -s tests -p test_mcu_links.py
+python -m unittest discover -s tests -p test_release_package.py
+```
 
 请在 Python 3.11+ 的虚拟环境中安装本仓库（`python -m pip install -e .`），再从仓库根目录执行。固件用例需要 C 编译器，Linux 同机测试还使用 make、OpenSSL、Unix socket 和伪串口。下列测试使用临时数据目录、模拟设备和无电机示例。
 

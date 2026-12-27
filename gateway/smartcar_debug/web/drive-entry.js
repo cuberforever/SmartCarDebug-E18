@@ -9,7 +9,7 @@ async function openDrive() {
   if (live) live.hidden = true;
   const panel = document.getElementById("drive");
   panel.hidden = false;
-  const {createDrivePanel} = await import("./triggers.js?v=3");
+  const {createDrivePanel} = await import("./triggers.js?v=4");
   let socket, snapshot, timer;
   let active = true;
   const drive = createDrivePanel({

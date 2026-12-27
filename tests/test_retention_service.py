@@ -1238,10 +1238,13 @@ class RetentionApiTests(unittest.TestCase):
                                     for event in events))
 
                 health = client.get("/api/v1/health").json()
-                self.assertEqual(len(health["capabilities"]), 18)
+                links = ["mock"] if settings.demo else ["serial"]
+                if settings.mode == "host" and not settings.demo:
+                    links.append("uart")
+                self.assertEqual(len(health["capabilities"]), 17 + len(links))
                 self.assertNotIn("retention", health["capabilities"])
                 self.assertEqual(health["capabilities"], [
-                    "indexes", "mock" if settings.demo else "serial",
+                    "indexes", *links,
                     "workbench", "workspace" if settings.mode == "host" else "vehicle",
                     "schemes", "groups", "demand", "flash_records", "flash_boot_list",
                     "scheme_export", "scheme_import", "reconnect",

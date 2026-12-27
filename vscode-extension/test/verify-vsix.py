@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TESTS = (
     "build-artifacts", "build-import", "build-watcher",
     "annotation-ai", "annotation-commands", "annotations", "dashboard", "dashboard-flash",
-    "gateway-api", "gateway-log", "host-runtime", "remote-index-sync", "watch-plans", "workbench",
+    "gateway-api", "gateway-log", "host-runtime", "mcp-runtime", "remote-index-sync", "watch-plans", "workbench",
 )
 
 

@@ -81,6 +81,8 @@ INSTRUCTIONS = (
     "smartcar_control_device / smartcar_manage_firmware / smartcar_manage_scheme / "
     "smartcar_control_recording / smartcar_manage_retention / smartcar_archive_history / "
     "smartcar_export_history / smartcar_manage_annotation 提供。"
+    "连接实体 UART 请在 connect 指定 transport=uart 和正确波特率，查看设备 link_budget 后设置采样周期。"
+    "Linux SPI 仅恢复已配置的 Edge，不通过工具选择总线或片选。"
     "固件 import_elf 可在设备离线时导入电脑。sync_edge 仅同步到当前选中且在线的远程 MCU，绑定前请核对构建标识。"
     "smartcar_organize_variables 可将匹配变量批量加入一个或多个分组合并追加标注标签，"
     "支持 dry_run 预览。"

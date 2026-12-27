@@ -9,9 +9,9 @@ import {reconcileSamples} from "./telemetry.js?v=1";
 import {createWorkspaceClient, createWorkspaceSelectors} from "./workspace-client.js?v=2";
 import {setupLogs} from "./logs.js?v=14";
 import {createNavigation} from "./navigation.js?v=1";
-import {createDrivePanel} from "./triggers.js?v=3";
+import {createDrivePanel} from "./triggers.js?v=4";
 import {createHistoryBrowser} from "./history-browser.js?v=1";
-import {createDeviceManager, isRegisteredDevice} from "./device-manager.js?v=3";
+import {createDeviceManager, isRegisteredDevice, connectionLabel} from "./device-manager.js?v=4";
 import {createFlashManager} from "./flash-manager.js?v=6";
 
 const $ = (id) => document.getElementById(id);
@@ -106,13 +106,12 @@ function accept(snapshot) {
   $("connection").classList.toggle("online", Boolean(selected?.online));
   $("connection").value = selected
     ? [selected.online ? "在线" : "离线",
-      isRegisteredDevice(selected) ? (selected.source === "remote" ? "远程 Linux" : "Linux 本机") :
-        selected.source === "remote" ? "远程" : "",
+      connectionLabel(selected),
       selected.protocol ? "v" + selected.protocol : "",
       selected.online && selected.min_period ? "最短 " + selected.min_period + " ms" : ""].filter(Boolean).join(" · ")
     : "未选择设备";
   options($("devices"), [["", "选择设备"], ...snapshot.devices.map((item) => [
-    item.device_id, `${item.name}${item.simulated ? "（模拟）" : ""}`,
+    item.device_id, [item.name + (item.simulated ? "（模拟）" : ""), connectionLabel(item)].filter(Boolean).join(" · "),
   ])], snapshot.selected);
   libraryUpdate();
   renderPlans();
@@ -367,6 +366,7 @@ setInterval(() => {
 run(async () => {
   const status = await api("health");
   role = status.mode;
+  state.health = status;
   $("title").textContent = role === "edge" ? "车端网关 · Edge" : "本机工作台 · Host";
   $("title").title = location.host;
   $("network").hidden = role === "edge";

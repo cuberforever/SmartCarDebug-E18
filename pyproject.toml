@@ -4,12 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "smartcar-debug"
-version = "1.2.1"
+version = "1.3.0"
 description = "SmartCar Host and Edge debugging gateway"
 requires-python = ">=3.11"
 dependencies = ["pyelftools>=0.32,<1", "pyserial==3.5", "fastapi>=0.115,<1", "uvicorn>=0.34,<1", "websockets>=13", "httpx>=0.28,<1"]
 
 [project.optional-dependencies]
+spi = ["spidev>=3.6,<4; sys_platform == 'linux'"]
 standard = ["uvicorn[standard]>=0.34,<1"]
 
 [tool.setuptools.packages.find]

@@ -1,8 +1,12 @@
 # 智能车调试工作台
 
-**网关 1.2.1 · VS Code 扩展 1.8.0 · Agent v2**
+**网关 1.3.0 · VS Code 扩展 1.9.0 · Agent v2**
 
-在电脑上调试串口 MCU、经 Linux 板中转的 MCU 或 Linux 车控程序。网页与 VS Code 共用设备会话、方案、分组、变量标注和调参授权。电脑可查看波形、图像、日志和录制记录，板端可按需开启本机触屏面板。
+[下载 1.3.0 总包](https://github.com/cuberforever/SmartCarDebug-E18/releases/download/v1.3.0/smartcar-debug-1.3.0.zip) · [USB CDC、UART 和 SPI 接入](docs/porting/mcu-links.md) · [打包与校验](docs/release-package.md)
+
+总包只含三个目录。移植时将 `MCU/smartcar_port.c` 和 `.h` 加入现有工程，按同目录的说明接入时钟、收发和可访问 RAM。电脑与 Linux 板共用 `Gateway/` 里的 wheel。VS Code 从 `VSIX/` 安装插件。完整 RT1064 工程保留在源码仓。
+
+在电脑上直连 USB CDC 或 UART，调试经 Linux 板中转的 MCU 或 Linux 车控程序。网页与 VS Code 共用设备会话、方案、分组、变量标注和调参授权。电脑可查看波形、图像、日志和录制记录，板端可按需开启本机触屏面板。
 
 - [启动模拟设备](#启动模拟设备) 快速查看工作台，也可以选择 [Linux 部署方式](#选择部署方式)。
 - [MDK 编译后导入](#mdk-编译后导入) 支持先在电脑查变量，再连接匹配的 MCU。
@@ -44,22 +48,23 @@ python -m venv .venv
 
 已经安装好 Python 依赖时，Windows 也可以直接运行 `start-demo.cmd`。加 `--drive` 打开模拟触屏，或加 `--check` 只检查本地服务。Linux 可运行 `python3 examples/demo_host.py`。模拟设备不会驱动电机。
 
-首次安装扩展可在仓库根目录运行 `python vscode-extension/package_vsix.py`。选择 VS Code 的“从 VSIX 安装”，打开生成的 `vscode-extension/elf-address-viewer-1.8.0.vsix`。安装插件和导入索引都不会烧录固件。
+首次安装扩展可在仓库根目录运行 `python vscode-extension/package_vsix.py`。选择 VS Code 的“从 VSIX 安装”，打开生成的 `vscode-extension/elf-address-viewer-1.9.0.vsix`。安装插件和导入索引都不会烧录固件。
 
 ## 选择部署方式
 
 | 场景 | 入口和操作 |
 | --- | --- |
-| Windows 或 Linux PC 直连 | 启动 Host，打开“连接与固件”，选择串口，核对在线设备的构建标识，导入并绑定匹配的 AXF 或 ELF |
-| Linux 板接独立 MCU | 使用 [edge.toml.example](deploy/linux/edge.toml.example) 和 [串口服务](deploy/linux/smartcar-debug.service)。RT1064 直接用默认设置，其他 32 位目标可用原有的 `SMARTCAR_PORT_PROFILE` 或按实际内存映射配置 `[serial_target]`，两种配置只选其一 |
+| Windows 或 Linux PC 直连 | 启动 Host，打开“连接与固件”，用同一串口入口选择 USB CDC 或 UART 8N1，核对在线设备的构建标识，导入并绑定匹配的 AXF 或 ELF |
+| Linux 板接 UART 或 SPI | 选 [UART 模板](deploy/linux/uart.toml.example) 或 [SPI 模板](deploy/linux/spi.toml.example)。SPI 由 Linux 发时钟，MCU 为从机。实际速率和采样预算可在“连接与固件”查看 |
+| Linux 板接 USB CDC | 使用 [edge.toml.example](deploy/linux/edge.toml.example) 和 [串口服务](deploy/linux/smartcar-debug.service)。RT1064 直接用默认设置，其他 32 位目标可用原有的 `SMARTCAR_PORT_PROFILE` 或按实际内存映射配置 `[serial_target]`，两种配置只选其一 |
 | Linux 板同时运行车控程序和网关 | 参考 [demo.c](examples/linux/demo.c) 注册允许访问的变量，使用 [local.toml.example](deploy/linux/local.toml.example) 和 [同机服务](deploy/linux/smartcar-local.service)。连接后自动生成索引，显示注册编号 |
-| 同板两个独立设备 | 使用 [双设备模板](deploy/linux/two-devices.toml.example) 和单个 [Edge 服务](deploy/linux/smartcar-debug.service)。电脑加入一次车端地址即可在“MCU”和“Linux”间选择。MCU 需独立调试串口，Linux 程序通过私有 Socket 注册变量 |
+| 同板两个独立设备 | 使用 [双设备模板](deploy/linux/two-devices.toml.example) 和单个 [Edge 服务](deploy/linux/smartcar-debug.service)。电脑加入一次车端地址即可在“MCU”和“Linux”间选择。MCU 需独立的串口或 SPI 调试通道，Linux 程序通过私有 Socket 注册变量 |
 | PC 远程调试 | 给 Edge 配置受信证书和独立配对凭据。在 PC Host 加入车端地址，选择对应车辆。触发指令仅限网关本机直接操作 |
 | VS Code | 从本仓库生成 VSIX 并安装，在 SmartCar 侧栏选择设备。详见[安装与授权](vscode-extension/MCP-接入与授权.md) |
 
 Linux 安装、运行、服务权限与龙芯适配边界见 [Linux 部署速查](docs/porting/orangepi.txt)。升级前停用旧进程并备份配置与数据。不要让新旧实例同时写同一个数据目录。
 
-纯中转项目使用串口模板即可，无需部署 Linux 车控程序。仅运行 Linux 车控的项目使用同机模板。双设备项目用一个进程、一个端口、一份配对配置，两台设备可以同时在线。切换不重建连接，两台各自保存监听、权限、标注和录制。车控程序占用的业务串口不能再分给调试网关。
+纯中转项目从 USB CDC、UART、SPI 中选一种，无需部署 Linux 车控程序。仅运行 Linux 车控的项目使用同机模板。双设备项目用一个进程、一个端口、一份配对配置，两台设备可以同时在线。切换不重建连接，两台各自保存监听、权限、标注和录制。车控程序占用的业务串口不能再分给调试网关。
 
 ## MDK 编译后导入
 

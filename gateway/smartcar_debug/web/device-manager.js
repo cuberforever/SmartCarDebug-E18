@@ -1,6 +1,68 @@
 export const isRegisteredDevice = device =>
   device?.transport === "local_socket" || device?.source_transport === "local_socket";
 
+export function connectionLabel(device) {
+  const remote = device?.source === "remote" || device?.transport === "remote";
+  if (isRegisteredDevice(device)) return remote ? "远程 Linux" : "Linux 本机";
+  const bus = device?.source_transport || device?.transport;
+  const name = {serial: "串口", usb_cdc: "USB CDC", uart: "UART", spi: "SPI"}[bus];
+  return [remote && "远程", name].filter(Boolean).join(" ");
+}
+
+export function measuredTraffic(device) {
+  const stats = device?.link_stats;
+  if (!device?.online || !stats || isRegisteredDevice(device)) return "";
+  const valid = n => Number.isFinite(n) && n >= 0;
+  const rate = n => n < 1000 ? n + " B/s" : Number((n / 1000).toFixed(2)) + " kB/s";
+  const parts = [];
+  if (valid(stats.rx_bytes_per_second)) parts.push("接收 " + rate(stats.rx_bytes_per_second));
+  if (valid(stats.tx_bytes_per_second)) parts.push("发送 " + rate(stats.tx_bytes_per_second));
+  if (valid(stats.rx_frames_per_second)) parts.push("接收 " + stats.rx_frames_per_second + " 帧/s");
+  if ((device.source_transport || device.transport) === "spi" && valid(stats.spi_slots_per_second))
+    parts.push("SPI " + stats.spi_slots_per_second + " 次/s（不计填充字节）");
+  return parts.join(" · ");
+}
+
+export function sampleBudget(device) {
+  const budget = device?.link_budget;
+  if (!budget || !device.online) return;
+  const bus = budget.transport || device.source_transport || device.transport;
+  if (bus !== "uart" && bus !== "spi") return;
+  const valid = n => Number.isFinite(n) && n >= 0;
+  const fmt = n => n.toLocaleString("en-US", {maximumFractionDigits: 2});
+  const rate = bus === "uart"
+    ? (valid(budget.baud) ? budget.baud + " baud · 8N1" : "")
+    : [valid(budget.speed_hz) && (budget.speed_hz >= 1000000
+      ? fmt(budget.speed_hz / 1000000) + " MHz" : fmt(budget.speed_hz / 1000) + " kHz"),
+      valid(budget.poll_us) && "轮询 " + fmt(budget.poll_us) + " µs"].filter(Boolean).join(" · ");
+  const usage = (used, limit, unit) => !valid(used) ? "" :
+    fmt(used) + (valid(limit) ? " / " + fmt(limit) : "") + " " + unit;
+  const used = [usage(budget.sample_bytes_per_second, budget.max_bytes_per_second, "B/s"),
+    usage(budget.sample_frames_per_second, budget.max_frames_per_second, "帧/s")].filter(Boolean).join(" · ");
+  const free = valid(budget.utilization) ? Math.max(0, 100 * (1 - budget.utilization)) : null;
+  const remaining = free == null ? "" : "采样余量 " + (free > 0 && free < 0.1 ? "<0.1" : fmt(free)) + "%";
+  return {rate, used, remaining, low: free != null && free <= 10};
+}
+
+function uartBaud(value) {
+  const digits = String(value ?? "").trim();
+  const baud = Number(digits);
+  if (!/^[0-9]+$/.test(digits) || !Number.isInteger(baud) || baud < 1200 || baud > 4000000)
+    throw new Error("请输入与 MCU 一致的波特率，范围为 1200 到 4000000 的整数。");
+  return baud;
+}
+
+export function serialCommand(port, mode, baud, supportsUart) {
+  if (!port?.port || !port.stable_id) throw new Error("请重新扫描并选择串口。");
+  if (mode !== "usb_cdc" && mode !== "uart") throw new Error("本机串口仅支持 USB CDC 和 UART。");
+  if (mode === "uart" && !supportsUart) throw new Error("当前网关不支持 UART，请先更新网关。");
+  const command = {stable_id: port.stable_id, port: port.port};
+  // Older gateways accept only ordinary serial identifiers.
+  if (supportsUart) command.transport = mode;
+  if (mode === "uart") command.baud = uartBaud(baud);
+  return command;
+}
+
 export function preferredIndex(selected, indexes, current) {
   if (isRegisteredDevice(selected) && selected.online) return selected.active_index || "";
   if (!selected?.online || !selected.build_id) return current || "";
@@ -32,17 +94,78 @@ export function createDeviceManager({
   }
 
   const managesLocalProgram = () => state.snapshot?.managed?.transport === "local_socket";
+  const fixedPort = () => state.health?.mode === "edge" || managesLocalProgram() ||
+    state.snapshot?.managed?.transport === "spi";
+  const portName = () => ({spi:"SPI", uart:"UART", usb_cdc:"USB CDC", serial:"串口",
+    local_socket:"车控程序"}[state.snapshot?.managed?.transport] || "设备");
+  const hasUart = () => state.health?.mode === "host" && Array.isArray(state.health.capabilities) &&
+    state.health.capabilities.includes("uart");
+  function renderSerial() {
+    const fixed = fixedPort();
+    const supports = hasUart();
+    const mode = $("serial-mode");
+    if (!supports) mode.value = "usb_cdc";
+    const uart = !fixed && mode.value === "uart";
+    for (const id of ["serial-picker", "serial-method", "scan", "connect"]) $(id).hidden = fixed;
+    $("uart-option").disabled = !supports;
+    $("baud-field").hidden = !uart;
+    $("serial-baud").disabled = !uart || mode.disabled;
+    $("serial-hint").textContent = managesLocalProgram() ? "" :
+      fixed && portName() === "UART" ? "UART 8N1 需匹配带 CRC-16/CCITT-FALSE 的 MCU 固件。请在车端 TOML 中设置波特率。" :
+      fixed ? portName() + " 连接由车端 Linux 的 TOML 配置。请在车端修改端口参数。" :
+      uart ? "UART 8N1 需匹配带 CRC-16/CCITT-FALSE 的 MCU 固件和波特率。旧版裸 v2 请选 USB CDC。" :
+      supports ? "USB CDC 兼容旧版裸 v2，不受串口波特率限制。" : "USB CDC 兼容旧版裸 v2。使用 UART 需要更新网关。";
+  }
+  function clearBaudError() {
+    $("baud-error").hidden = true;
+    $("baud-error").textContent = "";
+    $("serial-baud").removeAttribute("aria-invalid");
+  }
+  $("serial-baud").oninput = clearBaudError;
+  $("serial-mode").onchange = () => { clearBaudError(); renderSerial(); };
+
+  function renderTraffic(selected) {
+    const text = measuredTraffic(selected);
+    $("link-measured").textContent = text;
+    $("link-traffic").hidden = !text;
+  }
+  $("refresh-link").onclick = () => run(() => withBusy("refresh-link", "刷新中…", async () => {
+    const owner = (snapshot, unit) => JSON.stringify([snapshot.instance_id, snapshot.workspace_id,
+      unit?.device_id, unit?.session_id, unit?.online]);
+    const before = owner(state.snapshot, device());
+    const fresh = await api("workspace");
+    const selected = fresh.devices.find(unit => unit.device_id === fresh.selected);
+    if (before !== owner(state.snapshot, device()) || before !== owner(fresh, selected))
+      throw new Error("设备或会话已变化，请重新核对当前连接。");
+    renderTraffic(selected);
+  }));
+
+  function renderBudget(selected) {
+    renderTraffic(selected);
+    const budget = sampleBudget(selected);
+    const summary = $("link-budget");
+    const detail = $("link-usage");
+    summary.textContent = [budget?.rate, budget?.remaining].filter(Boolean).join(" · ");
+    summary.hidden = !summary.textContent;
+    summary.classList.toggle("warning", !!budget?.low);
+    detail.textContent = budget?.used ? "采样预算已用 " + budget.used : "";
+    detail.hidden = !detail.textContent;
+    summary.title = detail.textContent;
+    $("link-info").hidden = !$("serial-hint").textContent && detail.hidden;
+  }
   $("recover-local").onclick = () => run(() => withBusy("recover-local", "连接中…", async () => {
-    if (!managesLocalProgram() || device()?.online) return;
+    if (!fixedPort() || device()?.online) return;
     const selected = device();
     const body = selected ? {device_id: selected.device_id, session_id: selected.session_id} : {};
     await api("managed/recover", {method: "POST", body});
     accept(await api("workspace"));
-    notice(device()?.online ? "已连接车控程序" : "正在重连，请确认同机车控程序已启动。");
+    notice(device()?.online ? "已连接" + portName() :
+      managesLocalProgram() ? "正在重连，请确认同机车控程序已启动。" : "正在重连，请检查车端 " + portName() + " 配置。");
   }));
 
   let ports = [];
   $("scan").onclick = () => run(() => withBusy("scan", "扫描中…", async () => {
+    if (fixedPort()) return;
     $("connect").disabled = true;
     ports = [];
     options($("ports"), [["", "正在扫描…"]], "");
@@ -56,13 +179,39 @@ export function createDeviceManager({
     notice(ports.length ? "已找到 " + ports.length + " 个串口" : "未发现串口，请检查连接和系统串口权限。", !ports.length);
   }));
   $("connect").onclick = () => run(() => withBusy("connect", "连接中…", async () => {
+    if (fixedPort()) return;
     const port = ports[$("ports").value];
     if (!port) throw new Error("请先扫描并选择串口");
-    $("scan").disabled = true;
+    const mode = $("serial-mode").value;
+    let command;
+    try { command = serialCommand(port, mode, $("serial-baud").value, hasUart()); }
+    catch (error) {
+      if (mode !== "uart" || !hasUart() || !port.stable_id || !port.port) throw error;
+      $("baud-error").textContent = error.message;
+      $("baud-error").hidden = false;
+      $("serial-baud").setAttribute("aria-invalid", "true");
+      $("serial-baud").focus();
+      return;
+    }
+    $("scan").disabled = $("ports").disabled = $("serial-mode").disabled = $("serial-baud").disabled = true;
     try {
-      accept(await api("connect", {method: "POST", body: port}));
+      if (mode === "uart") {
+        const health = await api("health");
+        if (health.instance_id !== state.health.instance_id || !health.capabilities?.includes("uart"))
+          throw new Error("网关或串口能力已变化，请刷新页面后重新扫描。");
+      }
+      if (fixedPort()) return;
+      const connected = await api("connect", {method: "POST", body: command});
+      accept(connected);
+      if (connected.connected_device && connected.connected_device !== connected.selected)
+        await mutate("select", {device_id: connected.connected_device}, connected);
+      const unit = connected.devices?.find(item => item.device_id === (connected.connected_device || connected.selected));
+      if (unit?.online) notice("已连接 " + port.port + " · " + (connectionLabel(unit) || "串口"));
       if (device()?.active_index) $("setup").open = false;
-    } finally { $("scan").disabled = false; }
+    } finally {
+      $("scan").disabled = $("ports").disabled = $("serial-mode").disabled = false;
+      renderSerial();
+    }
   }));
   $("devices").onchange = () => run(async () => {
     const id = $("devices").value;
@@ -126,10 +275,12 @@ export function createDeviceManager({
     // its first successful registration. A Host can still add another serial device.
     const localProgram = managesLocalProgram();
     const registered = localProgram || isRegisteredDevice(selected);
-    for (const id of ["serial-picker","scan","connect"]) $(id).hidden = localProgram;
-    $("recover-local").hidden = !localProgram || Boolean(selected?.online);
-    $("disconnect").hidden = localProgram && !selected?.online;
-    $("disconnect").textContent = localProgram ? "断开并暂停自动连接" : "断开当前设备";
+    renderSerial();
+    renderBudget(selected);
+    $("recover-local").hidden = !fixedPort() || Boolean(selected?.online);
+    if (!$("recover-local").disabled) $("recover-local").textContent = "重新连接" + (managesLocalProgram() ? "" : " ") + portName();
+    $("disconnect").hidden = fixedPort() && !selected?.online;
+    $("disconnect").textContent = fixedPort() ? "断开并暂停自动连接" : "断开当前设备";
     let status = "未连接设备";
     if (selected?.online && selected.active_index) {
       status = matched ? "固件索引已匹配" : "索引已绑定";
@@ -147,6 +298,8 @@ export function createDeviceManager({
     if (localProgram && !selected?.online) {
       status = state.snapshot.managed.paused ? "车控程序自动连接已暂停" : "等待同机车控程序连接";
     }
+    if (fixedPort() && !localProgram && !selected?.online)
+      status = state.snapshot.managed?.paused ? portName() + " 自动连接已暂停" : "等待 " + portName() + " 连接";
     if (registered && selected?.online) {
       status = candidate && candidate.digest !== selected.active_index
         ? "离线预览 · 车控程序注册的变量保持不变"
@@ -280,7 +433,7 @@ export function createDeviceManager({
     const warning = state.snapshot.recording?.active
       ? "「" + d.name + "」正在录制，断开可能使录制中断或文件不完整。仍要断开吗？"
       : "断开「" + d.name + "」？本次连接的临时监听将清除。";
-    const note = managesLocalProgram() ? "断开后将暂停自动连接，可在这里重新连接车控程序。" : "";
+    const note = fixedPort() ? "断开后将暂停自动连接，可在这里重新连接。" : "";
     if (confirm(warning + note)) await mutate("disconnect");
   });
 

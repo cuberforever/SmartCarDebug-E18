@@ -1,22 +1,25 @@
-Linux Edge 1.2.1 安装与两种接线方式
-更新于 2026-12-26
+Linux Edge 1.3.0 安装与 MCU、同机程序接入
+更新于 2026-12-27
 
 一、解包和安装
+
+使用 GitHub Releases 的 smartcar-debug-1.3.0.zip 时，直接进入解压后的 Gateway 目录，
+阅读 README.md，从创建 .venv 开始即可。以下 tar 和校验命令仅用于另行构建的独立 Edge 包。
 
 在目标板上准备 Python 3.11+、venv、pip。同机 C 示例额外需要 make、C11 编译器和 libc 开发头。
 以普通用户在新目录运行，保留已有配置、数据库及录制。更新前先停旧服务并做一致备份。
 
-    tar -xzf smartcar-edge-1.2.1.tar.gz
-    cd smartcar-edge-1.2.1
+    tar -xzf smartcar-edge-1.3.0.tar.gz
+    cd smartcar-edge-1.3.0
     sha256sum -c SHA256SUMS.txt
     python3 -m venv .venv
-    .venv/bin/python -m pip install ./smartcar_debug-1.2.1-py3-none-any.whl
+    .venv/bin/python -m pip install ./smartcar_debug-1.3.0-py3-none-any.whl
     .venv/bin/python -m pip check
 
-压缩包含网关 wheel、网页、电脑 Host 与三种板端配置示例、两种服务模板、协议及可编译 C 示例。
+压缩包含网关 wheel、网页、电脑 Host 与五种板端配置示例、两种服务模板、协议及可编译 C 示例。
 首次安装默认从包源解析依赖。离线板需要提前准备目标 CPU 和 Python 版本可用的依赖包；
-在同架构准备机运行 pip download -d wheels ./smartcar_debug-1.2.1-py3-none-any.whl，
-将 wheels 一起复制，在目标环境使用 pip install --no-index --find-links ./wheels smartcar-debug==1.2.1。
+在同架构准备机运行 pip download -d wheels ./smartcar_debug-1.3.0-py3-none-any.whl，
+将 wheels 一起复制，在目标环境使用 pip install --no-index --find-links ./wheels smartcar-debug==1.3.0。
 网关自身是纯 Python wheel，FastAPI 的 pydantic-core 等底层依赖仍需目标架构支持。
 基础安装不强制 uvloop、httptools 等加速扩展，已有这些扩展的环境仍可使用。
 
@@ -37,23 +40,32 @@ Linux Edge 1.2.1 安装与两种接线方式
 Linux 进程轮询，调度延迟可能跨过采样周期，Agent 会跳过错过的时刻，不会用新值补造历史。
 需要高频采样时请在目标板上测量循环耗时和抖动，按实测选择周期。
 
-三、Linux 板通过 USB CDC 或已适配的 UART 连接独立 MCU
+三、Linux 板通过 USB CDC、UART 或 SPI 连接独立 MCU
 
-复制 deploy/linux/edge.toml.example 到自己的配置路径，改 edge_id、name、data_dir 和 serial_port。
-默认采用 RT1064 的 32 位 RAM 范围和额外 CDC 唤醒。优先使用 /dev/serial/by-id/... 固定标识，
-也支持管理员明确配置的板载串口，如 /dev/ttyS1。普通 Host 只连接识别出的唯一设备。
-其他 32 位 MCU 请按真实的 ELF e_machine 和 RAM 设置 [serial_target]。区间为左闭右开，
-端口回调仍须单独检查每次读写权限。wake_cdc=false 只跳过额外的 DTR/RTS 切换。
-UART 使用前请确认收发两端的完整性校验和电气适配。现有 USB 帧没有 UART 链路 CRC。
-如需固定固件，在 [serial_target] 加入 build_id，值为设备报告的 32 位非零小写十六进制字符串。
-已有移植工程可继续通过 SMARTCAR_PORT_PROFILE 指定生成的 gateway.json。仅在打开串口的
-进程中设置，不能与 [serial_target] 同时配置。Linux 同机程序的变量仍由它自行注册。
+从 deploy/linux 选择一个模板，复制到自己的配置路径后修改 edge_id、name、data_dir、监听地址和配对配置。
+
+- USB CDC 用 edge.toml.example，优先设置 /dev/serial/by-id/... 稳定路径。
+  缺省 serial_transport="usb_cdc"，兼容原 RT1064 USB 工程，不按虚拟波特率限速。
+- UART 用 uart.toml.example，serial_transport="uart"，设置串口和与固件一致的 8N1 波特率。
+  支持管理员明确配置的 /dev/ttyS1。固件使用带帧内 CRC16 的 SMARTCAR_UART。
+  UART 不做 CDC 唤醒，驱动打开端口时仍可能改变控制线。115200 的周期采样预算为 8640 B/s。
+- SPI 用 spi.toml.example，在网关环境执行 .venv/bin/python -m pip install spidev。
+  [spi] 下的 bus、device 选择 /dev/spidevB.D 节点，禁止同时指定串口和 baud。
+  Linux 作主机，MCU 作从机，每次 CS 交换 512 字节。默认 4 MHz、模式 0、MSB 优先，
+  poll_us=1000 表示片选释放后至少等 1000 微秒再传。先验证从机能在间隔内重新装载。
+  检查设备树、驱动及服务账户的节点读写权限，设备组未必为 dialout。
+
+三个接口沿用同一份可信 MCU 配置。默认使用 RT1064 的 32 位 RAM 范围。
+其他 MCU 依据实际 ELF e_machine 和链接地址设置 [serial_target]，区间为左闭右开。
+端口回调仍须独立校验读写权限。wake_cdc=false 只影响 USB CDC 的额外 DTR/RTS 切换。
+已有 JSON 配置的工程可在打开物理接口的进程中设置 SMARTCAR_PORT_PROFILE，与 TOML 二选一。
+本机 Linux 程序的变量由应用自行注册。
 
     .venv/bin/python -m smartcar_debug --config /path/to/edge.toml --check-config
     .venv/bin/python -m smartcar_debug --config /path/to/edge.toml --no-browser
 
 使用随包 smartcar-debug.service 时，按机器实际安装路径更新 ExecStart、User、Group、
-SupplementaryGroups 等设置。预检不会打开串口。上线后核对握手 build_id 与配套 AXF、索引、
+SupplementaryGroups 等设置。预检不会打开串口或 SPI。上线后核对握手 build_id 与配套 AXF、索引、
 LOG 目录，身份不符时不可写参数。旧部署的固定路径和 ID 仅能用于辨认历史记录。
 
 四、Linux 板同时运行车控程序和 Edge
@@ -87,8 +99,9 @@ LOG 目录，身份不符时不可写参数。旧部署的固定路径和 ID 仅
 只启用 smartcar-debug.service。它同时提供串口所需的用户组和 0700 的运行目录。
 不用再起 smartcar-local.service。共用一个进程、一个 HTTPS 端口和一套配对配置。
 
-1. 设置稳定的 edge_id、serial_port、local_socket 和 two_devices=true。给 MCU 调试用独立的
-   USB CDC 或 UART。若车控程序已经占用某个业务串口，不要让 Edge 同时打开它。
+1. 设置稳定的 edge_id、local_socket 和 two_devices=true。为 MCU 选择独立的
+   USB CDC、UART 或 SPI 调试接口。用 SPI 时删除串口相关项，在文件末尾加入 [spi] 表。
+   若车控程序已经占用业务接口，不要让 Edge 同时打开它。
    Linux 程序仍按第四节提供注册量。网关无需替应用转发下位机协议。
 2. 执行 --check-config 核对两个接口和端口。按下一节设置证书、可信 CA 及配对。
    电脑 Host 输入一个地址加入一次，设备列表会显示“车辆名 · MCU”和“车辆名 · Linux”。

@@ -704,6 +704,7 @@ TOOL_SPECS: dict[str, dict] = {
         "handler": "control_device",
         "description": (
             "扫描和连接串口、断开、重连、切换设备、加入远程 Edge 或恢复托管。"
+            "connect 可选 usb_cdc 或 uart，UART 请指定 8N1 波特率。SPI 只可恢复 Linux 上已配置的 Edge。"
             "加入一块板可能返回 MCU 和 Linux 两个 connected_devices。"
             "会改变真实设备连接，调用前核对 endpoint、device_id 与会话。"
         ),
@@ -716,6 +717,7 @@ TOOL_SPECS: dict[str, dict] = {
             "stable_id": {"type": "string"},
             "port": {"type": "string"},
             "baud": {"type": "integer", "minimum": 1200, "maximum": 4000000},
+            "transport": {"type": "string", "enum": ["usb_cdc", "uart"]},
             "endpoint": {"type": "string"},
             "edge_id": {"type": "string"},
             "alias": {"type": "string"},
@@ -1158,6 +1160,8 @@ class McpToolkit:
                 "active_index": device.get("active_index"),
                 "transport": device.get("transport"),
                 "source_transport": device.get("source_transport", device.get("transport")),
+                "link_budget": device.get("link_budget"),
+                "link_stats": device.get("link_stats"),
                 "simulated": device.get("simulated"),
                 "protocol": device.get("protocol"),
                 "min_period": device.get("min_period"),
@@ -1778,20 +1782,27 @@ class McpToolkit:
     def control_device(self, action: str, device_id: str | None = None,
                        session_id: str | None = None, stable_id: str | None = None,
                        port: str | None = None, baud: int | None = None,
+                       transport: str | None = None,
                        endpoint: str | None = None, edge_id: str | None = None,
                        alias: str | None = None, **_: Any) -> dict:
         action = _require_str(action, "action", max_length=32)
         if action not in {"ports", "connect", "disconnect", "reconnect", "select",
                           "join_edge", "recover"}:
             raise _invalid("不支持的设备控制 action")
+        if transport is not None and (action != "connect" or transport not in ("usb_cdc", "uart")):
+            raise _invalid("仅 connect 可选择 usb_cdc 或 uart，SPI 由 Linux Edge 固定配置")
         if action == "ports":
             return {"ok": True, "ports": self._call("GET", "/api/v1/ports")}
         if action == "connect":
             stable_id = _require_str(stable_id, "stable_id", max_length=300)
             port = _require_str(port, "port", max_length=300)
             body = {"stable_id": stable_id, "port": port}
+            if transport:
+                body["transport"] = transport
             if baud is not None:
                 body["baud"] = _require_int(baud, "baud", minimum=1200, maximum=4_000_000)
+            if transport == "uart" and "uart" not in (self._call("GET", "/api/v1/health").get("capabilities") or []):
+                raise _invalid("网关没有声明 UART 能力，请升级或核对部署配置")
             return {"ok": True, "result": self._call("POST", "/api/v1/connect", body=body)}
         if action == "join_edge":
             endpoint = _require_str(endpoint, "endpoint", max_length=300)

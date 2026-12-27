@@ -1,7 +1,7 @@
 async function boot() {
-  if (location.hash === "#drive") return import("./drive-entry.js?v=1");
+  if (location.hash === "#drive") return import("./drive-entry.js?v=2");
   await import("./watch-plans.js?v=3");
-  await Promise.all([import("./workbench.js?v=38"), import("./annotations.js?v=9")]);
+  await Promise.all([import("./workbench.js?v=39"), import("./annotations.js?v=9")]);
 }
 
 boot().catch(error => {

@@ -1,0 +1,27 @@
+# Linux Edge: a dedicated UART port for Agent v2 over 8N1 with CCITT-FALSE CRC16.
+# Choose the same baud at both ends. Keep console/getty and vehicle control
+# traffic off this port. Use compatible logic levels, crossed TX/RX and GND.
+mode = "edge"
+edge_id = "car-01"
+name = "一号车 · UART"
+serial_transport = "uart"
+serial_port = "/dev/ttyS1"
+baud = 115200
+data_dir = "/var/lib/smartcar-debug"
+edge_web = "off"
+trigger_enabled = false
+listen = "127.0.0.1"
+port = 8765
+
+# For a second Linux application device, enable both settings here.
+# two_devices = true
+# local_socket = "/run/smartcar-debug/agent.sock"
+
+# For PC access, configure the LAN address, TLS and a pairing hash.
+# tls_cert = "/etc/smartcar-debug/car-01.crt"
+# tls_key = "/etc/smartcar-debug/car-01.key"
+[pairing]
+# pc-host = "<64 lowercase hexadecimal characters of the token SHA-256>"
+
+# Other chips must also set the trusted [serial_target] memory map.
+# See edge.toml.example. UART never performs a CDC wake-up.

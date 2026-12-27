@@ -262,6 +262,7 @@ const assert=require("node:assert/strict");
  await click('[data-page="live"]');await click("#open-wave");await click("#close-wave");
  await require("./web-drive-smoke.js")({browser,base,page,capture});
  await require("./web-registration-smoke.js")({browser,base,capture});
+ await require("./web-serial-smoke.js")({browser,base,capture});
  await require("./web-annotation-ai-smoke.js")({browser,base,capture});
  await require("./web-annotation-owners-smoke.js")({browser,base,capture});
  await require("./web-edge-panel-smoke.js")({browser,base,capture});

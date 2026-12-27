@@ -265,9 +265,11 @@ export function createDrivePanel({device, instance, connected, workspaceRevision
       label("drive-target", generatedName ? "车端控制器" : nameOrId || "未选择设备");
       label("drive-id", target?.device_id || "—");
       label("drive-build", target?.build_id?.slice(0, 12) || "—");
+      const remote = target?.source === "remote" || target?.transport === "remote";
+      const bus = {serial:"串口",usb_cdc:"USB CDC",uart:"UART",spi:"SPI",local_socket:"Linux"}[
+        target?.source_transport || target?.transport];
       label("drive-link", !target?.online ? "离线" : target.simulated ? "模拟设备" :
-        target.source === "remote" || target.transport === "remote" ? "远程设备" :
-        target.transport === "local_socket" ? "Linux 本机" : "本机直连");
+        remote ? "远程 " + (bus || "设备") : bus === "Linux" ? "Linux 本机" : bus || "本机直连");
       $("drive-link").classList.toggle("simulation", !!target?.simulated);
       label("drive-feedback", message);
       label("drive-countdown", uncertain ? "请先核实" : armed ? Math.ceil(remainingMs / 1000) + " 秒内有效" : "单次有效");

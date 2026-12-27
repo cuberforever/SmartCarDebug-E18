@@ -38,7 +38,13 @@ async function pythonCandidates(configured, options) {
     names.push(/[\\/]/.test(custom) ? resolveSetting(custom, options) : custom);
   }
   if (env.VIRTUAL_ENV) names.push(fromEnvironment(env.VIRTUAL_ENV));
-  if (trusted && folder) names.push(fromEnvironment(paths.join(folder, ".venv")));
+  if (trusted && folder) {
+    names.push(fromEnvironment(paths.join(folder, ".venv")));
+    // A release can be opened as a whole or directly in its Gateway folder.
+    if (paths.basename(folder) !== "Gateway") {
+      names.push(fromEnvironment(paths.join(folder, "Gateway", ".venv")));
+    }
+  }
   if (windows && env.LOCALAPPDATA) {
     const installs = paths.join(env.LOCALAPPDATA, "Programs", "Python");
     const entries = await readdir(installs, {withFileTypes: true}).catch(() => []);
@@ -110,21 +116,36 @@ function createHostRuntime(vscode, adapters = {}) {
     return validateHost(health, expected, platform);
   }
 
-  async function gatewayPython(configured) {
-    if (workspace.isTrusted === false) throw new Error("请先信任工作区，再启动本机网关或 MCP。");
+  async function gatewayPython(configured, {mcp = false, source = "", offline = false} = {}) {
+    if (workspace.isTrusted !== true) throw new Error("请先信任工作区，再启动本机网关或 MCP。");
     const candidates = await pythonCandidates(configured, paths());
+    // Probe the same isolated module search path as mcp-launch.py. An ambient
+    // PYTHONPATH must not count as an installed MCP server. Resolve the actual
+    // interpreter so a copied command also works outside VS Code's shell.
+    const entry = mcp ? "smartcar_debug.mcp_server" :
+      (offline ? "smartcar_debug.index" : "smartcar_debug.__main__");
+    // Importing an empty package or finding a module does not prove its
+    // dependencies are present. A partial installation should not win.
+    const probe = [mcp ? "-I" : "-P", "-B", "-X", "utf8", "-c",
+      "import sys; sys.path[:0] = sys.argv[1:]; import " + entry +
+      "; print(sys.executable); sys.exit(sys.version_info < (3, 11))"];
+    if (mcp && source) probe.push(path.join(source, "gateway"));
     for (const candidate of candidates) {
-      const usable = await new Promise(resolve => execFile(candidate,
-        ["-B", "-P", "-c", "import sys, smartcar_debug; sys.exit(sys.version_info < (3, 11))"],
-        {windowsHide: true, timeout: 3000}, error => resolve(!error)));
-      if (usable) return candidate;
+      if (workspace.isTrusted !== true) break;
+      const found = await new Promise(resolve => execFile(candidate, probe,
+        {windowsHide: true, timeout: 6000, encoding: "utf8"}, (error, stdout) => {
+          const actual = mcp && typeof stdout === "string" && stdout.trim();
+          resolve(error ? undefined : (actual && path.isAbsolute(actual) ? actual : candidate));
+        }));
+      if (found && workspace.isTrusted === true) return found;
     }
-    throw new Error("找不到安装了 smartcar-debug 的 Python 3.11+。请检查 elfAddress.agentPythonPath 或工作区 .venv。");
+    throw new Error("找不到适用于" + (mcp ? " MCP " : "网关") +
+      "的 Python 3.11+。请安装 smartcar-debug 或检查 elfAddress.agentPythonPath 和 .venv。");
   }
 
   async function inspectArtifact(file) {
     // No Host, serial port, Edge or HTTP client is involved in this path.
-    const python = await gatewayPython(config().get("agentPythonPath", "python"));
+    const python = await gatewayPython(config().get("agentPythonPath", "python"), {offline: true});
     const args = ["-B", "-P", "-X", "utf8", path.join(__dirname,"offline-index.py"), file];
     const body = await new Promise((resolve,reject) => execFile(python,args,{
       windowsHide:true, encoding:"utf8", timeout:60000, maxBuffer:16 * 1024 * 1024,

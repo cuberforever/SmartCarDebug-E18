@@ -18,6 +18,7 @@ from .recording import Recorder
 from . import schemes as scheme_util
 from .schemes import SCHEME_ACTIONS, SCHEME_SECTIONS, Conflict
 from .serial_device import SerialTransport, ports, resolve_port
+from .spi_device import SpiAgentTransport
 from .device import Device
 from .event_stream import Client as Client  # Original public import path.
 from .local_device import LocalSocketTransport
@@ -208,6 +209,12 @@ class Workbench:
         state["port"] = self.settings.serial_port if self.settings.mode == "edge" else ""
         if self.settings.local_socket:
             state["transport"] = "local_socket"
+        elif self.settings.mode == "edge":
+            state["transport"] = self.settings.mcu_transport
+            if self.settings.spi:
+                state["port"] = self.settings.spi.path
+            elif self.settings.serial_transport == "uart":
+                state["baud"] = self.settings.baud
         return state
 
     def set_managed(self, state, *, attempts=None, error=None, retry_ms=0):
@@ -224,7 +231,7 @@ class Workbench:
 
     async def recover_managed(self):
         if not self.settings.managed_device:
-            raise ValueError("当前网关没有由配置管理的 Edge 串口或同机设备")
+            raise ValueError("当前网关没有配置托管的 Edge 串口、SPI 或同机设备")
 
         async with self.lock:
             config = copy.deepcopy(self.config)
@@ -458,7 +465,11 @@ class Workbench:
     async def connect_managed(self):
         if self.settings.local_socket:
             return await self.connect_local()
-        return await self.connect_serial(None, self.settings.serial_port)
+        if self.settings.spi:
+            path = self.settings.spi.path
+            key = "spi-" + digest([self.settings.edge_id, path])[:16]
+            return await self._connect_mcu(key, self.settings.name, path, "spi", None, True)
+        return await self.connect_serial(None, self.settings.serial_port, managed=True)
 
     async def connect_local(self):
         """Attach only to the socket fixed by the local deployment config."""
@@ -488,44 +499,70 @@ class Workbench:
                 await backend.close()
                 raise
 
-    async def connect_serial(self, port_id, path=None, baud=None):
-        if self.settings.local_socket:
-            raise ValueError("同机模式不允许另开串口")
-        configured = self.settings.managed_device and path == self.settings.serial_port
+    async def connect_serial(self, port_id, path=None, baud=None, *, transport=None, managed=False):
+        settings = self.settings
+        if settings.local_socket or settings.spi:
+            raise ValueError("同机或 SPI 模式不允许另开串口")
+        if settings.demo:
+            raise ValueError("模拟模式与真实串口隔离")
+        kind = settings.serial_transport if transport is None else transport
+        speed = settings.baud if baud is None else baud
+        if kind not in ("usb_cdc", "uart"):
+            raise ValueError("电脑串口仅支持 USB CDC 和 UART。SPI 由 Linux Edge 配置")
+        if type(speed) is not int or not 1200 <= speed <= 4_000_000:
+            raise ValueError("串口波特率无效")
+        configured = settings.managed_device and path == settings.serial_port
+        if settings.mode == "edge" and (not configured or kind != settings.serial_transport
+                                        or speed != settings.baud):
+            raise ValueError("Edge 只允许使用部署配置中的串口、类型和波特率")
         entry = resolve_port(await asyncio.to_thread(ports), port_id, path, configured=configured)
-        port = entry["port"]
         key = "serial-" + digest(entry["stable_id"])[:16]
+        return await self._connect_mcu(key, entry["name"], entry["port"], kind, speed, managed)
+
+    async def _connect_mcu(self, key, name, path, kind, baud, managed):
+        """Share ownership, session replacement and index binding across buses."""
         async with self.lock:
-            if self.settings.demo:
-                raise ValueError("模拟模式与真实串口隔离")
+            if managed and self.config.get("stop_managed_serial"):
+                raise ValueError("托管连接已暂停")
             if self.settings.mode == "edge" and any(unit.backend.online and unit.key != key for unit in self.devices.values()):
                 raise ValueError("一台 Edge 只管理一颗 MCU")
-            if key in self.devices and self.devices[key].backend.online:
+            previous = self.devices.get(key)
+            if previous and previous.backend.online:
+                backend = previous.backend
+                if (getattr(backend, "transport", kind) != kind
+                        or kind == "uart" and getattr(backend, "baud", baud) != baud):
+                    raise ValueError("该端口已在线，请先断开再更改串口类型或波特率")
                 if self.settings.mode == "edge" and self.config.get("selected") != key:
                     return dict(self.commit(dict(self.config, selected=key)), connected_device=key)
                 return dict(self.snapshot(), connected_device=key)
-            if key in self.devices:
-                await self.devices[key].close()
+            if previous:
+                await previous.close()
             if self.settings.mode == "edge":
                 for other_key, other in list(self.devices.items()):
                     if other_key != key:
                         await other.close()
                         self.devices.pop(other_key, None)
-            selected_baud = self.settings.baud if baud is None else baud
-            if type(selected_baud) is not int or not 1200 <= selected_baud <= 4_000_000:
-                raise ValueError("串口波特率无效")
             options = {} if self.settings.serial_target == RT1064 else {"target": self.settings.serial_target}
-            backend = await SerialTransport(port, selected_baud, **options).connect()
-            self.add_device(key, entry["name"], backend)
-            self.serial_paths[key] = port
-            index = next((row for row in self.store.list_indexes() if backend.build_id and
-                          row["build_id"] == backend.build_id), None)
-            if index:
-                try:
-                    await self.activate(self.devices[key], self.store.index(index["digest"]))
-                except (ValueError, OSError, TimeoutError):
-                    pass
-            return dict(self.commit(dict(self.config, stop_managed_serial=False)), connected_device=key)
+            if kind == "spi":
+                backend = await SpiAgentTransport(self.settings.spi, **options).connect()
+            else:
+                if kind == "uart":
+                    options["transport"] = kind
+                backend = await SerialTransport(path, baud, **options).connect()
+                self.serial_paths[key] = path
+            try:
+                self.add_device(key, name, backend)
+                index = next((row for row in self.store.list_indexes() if backend.build_id and
+                              row["build_id"] == backend.build_id), None)
+                if index:
+                    try:
+                        await self.activate(self.devices[key], self.store.index(index["digest"]))
+                    except (ValueError, OSError, TimeoutError) as exc:
+                        self.devices[key].last_error = str(exc)
+                return dict(self.commit(dict(self.config, stop_managed_serial=False)), connected_device=key)
+            except BaseException:
+                await backend.close()
+                raise
 
     async def connect_remote(self, endpoint, edge_id, alias, token):
         if self.settings.mode != "host":
@@ -899,7 +936,10 @@ class Workbench:
             raise ValueError("串口现在对应另一台设备；请手动选择，不能自动连接")
         if unit.backend.online:
             await unit.close()
-        result = await self.connect_serial(entry["stable_id"], entry["port"])
+        options = {}
+        if isinstance(unit.backend, SerialTransport):
+            options = {"baud": unit.backend.baud, "transport": unit.backend.transport}
+        result = await self.connect_serial(entry["stable_id"], entry["port"], **options)
         return dict(result, device_id=key)
 
     def flash_list(self, unit):

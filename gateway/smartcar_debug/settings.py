@@ -27,6 +27,35 @@ _RETENTION_TABLE_KEYS = {
 
 
 @dataclass(frozen=True)
+class SpiBus:
+    """One fixed Linux controller and chip select, set only by deployment."""
+    bus: int
+    device: int
+    speed_hz: int = 4_000_000
+    poll_us: int = 1000
+    mode: int = 0
+
+    def __post_init__(self):
+        for name, lo, hi in (("bus", 0, 255), ("device", 0, 255),
+                             ("speed_hz", 50_000, 100_000_000), ("poll_us", 0, 50_000),
+                             ("mode", 0, 3)):
+            value = getattr(self, name)
+            if type(value) is not int or not lo <= value <= hi:
+                raise ValueError(f"spi.{name} 必须是 {lo}–{hi} 范围内的整数")
+
+    @property
+    def path(self):
+        return f"/dev/spidev{self.bus}.{self.device}"
+
+    @classmethod
+    def from_config(cls, table):
+        if (not isinstance(table, dict) or not {"bus", "device"} <= table.keys()
+                or table.keys() - {"bus", "device", "speed_hz", "poll_us", "mode"}):
+            raise ValueError("[spi] 需要 bus 和 device，可选 speed_hz、poll_us、mode")
+        return cls(**table)
+
+
+@dataclass(frozen=True)
 class Settings:
     mode: str = "host"
     listen: str = "127.0.0.1"
@@ -74,6 +103,12 @@ class Settings:
     edge_web: str = "panel"
     two_devices: bool = False
     panel_target: str = "auto"
+    serial_transport: str = "usb_cdc"
+    spi: SpiBus | None = None
+
+    @property
+    def mcu_transport(self):
+        return "spi" if self.spi else self.serial_transport
 
     @property
     def display_target(self):
@@ -87,7 +122,7 @@ class Settings:
 
     @property
     def managed_device(self) -> bool:
-        return self.mode == "edge" and not self.demo and bool(self.serial_port or self.local_socket)
+        return self.mode == "edge" and not self.demo and bool(self.serial_port or self.spi or self.local_socket)
 
     def __post_init__(self):
         if self.annotation_ai is None:
@@ -99,10 +134,19 @@ class Settings:
             raise ValueError("edge_web 应为 panel、off 或 full")
         if type(self.two_devices) is not bool or self.panel_target not in ("auto", "linux", "mcu"):
             raise ValueError("two_devices 需要布尔值，panel_target 应为 auto、linux 或 mcu")
+        if self.serial_transport not in ("usb_cdc", "uart"):
+            raise ValueError("serial_transport 只支持 usb_cdc 或 uart。Linux SPI 请使用 [spi]")
+        if not isinstance(self.serial_port, str) or type(self.baud) is not int:
+            raise ValueError("serial_port 必须是字符串，baud 必须是整数")
+        if self.spi is not None:
+            if not isinstance(self.spi, SpiBus):
+                raise ValueError("spi 需要有效的 [spi] 配置")
+            if self.mode != "edge" or self.demo or self.serial_port or self.serial_transport != "usb_cdc":
+                raise ValueError("[spi] 仅供非演示 Linux Edge 使用，不能同时指定串口")
         if self.two_devices:
-            if (self.mode != "edge" or self.demo or not self.serial_port or not self.local_socket
+            if (self.mode != "edge" or self.demo or not (self.serial_port or self.spi) or not self.local_socket
                     or not isinstance(self.edge_id, str) or not 1 <= len(self.edge_id.strip()) <= 112):
-                raise ValueError("双设备 Edge 需要稳定的 edge_id、独立 serial_port 和 local_socket")
+                raise ValueError("双设备 Edge 需要稳定的 edge_id、独立的 MCU 连接（serial_port 或 [spi]）和 local_socket")
         elif self.panel_target != "auto" and self.panel_target != ("linux" if self.local_socket else "mcu"):
             raise ValueError("panel_target 必须指向本机已配置的设备")
         if not isinstance(self.annotation_ai, ModelSettings):
@@ -116,8 +160,8 @@ class Settings:
         if not isinstance(self.serial_target, SerialTarget):
             raise ValueError("serial_target 需要有效的目标内存配置")
         if self.local_socket:
-            if self.mode != "edge" or self.demo or self.serial_port and not self.two_devices:
-                raise ValueError("local_socket 只适用于非演示 Edge，且不能同时配置 serial_port")
+            if self.mode != "edge" or self.demo or (self.serial_port or self.spi) and not self.two_devices:
+                raise ValueError("local_socket 只适用于非演示 Edge，单设备模式不能同时配置 serial_port 或 [spi]")
             if (not self.local_socket.startswith("/") or "\0" in self.local_socket
                     or len(self.local_socket.encode("utf-8")) > 107):
                 raise ValueError("local_socket 需要不超过 107 字节的 Unix 绝对路径")
@@ -169,6 +213,10 @@ class Settings:
         if path:
             with Path(path).open("rb") as stream:
                 config = tomllib.load(stream)
+            if "spi" in config:
+                if "serial_transport" in config or "baud" in config:
+                    raise ValueError("[spi] 不能同时指定 serial_transport 或 baud")
+                config["spi"] = SpiBus.from_config(config["spi"])
             if "annotation_ai" in config:
                 config["annotation_ai"] = ModelSettings.from_config(config["annotation_ai"])
             if "serial_target" in config:

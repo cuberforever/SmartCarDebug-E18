@@ -1,5 +1,7 @@
 # SmartCar Agent 移植指南
 
+[USB CDC、UART 和 Linux SPI 接入](mcu-links.md) · [精简 MCU 端口](../../E18/code/port/stream/README.md) · [RT1064 接线示例](../../examples/rt1064/stream/README.md)
+
 [AI 接手任务单](AI.md) · [RT1064 参考实现](../../E18/code/port/rt1064) · [轮询端口](../../E18/code/port/template) · [协议定义](../../protocol/agent-v2.txt)
 
 ## 目录和调用方向
@@ -119,7 +121,7 @@ python -m smartcar_debug --mode host --no-browser --data-dir ./_local/my_board
 - 在实际打开串口的 Host 或 Edge 进程设置，远程转发时放在 Edge。一个进程使用一份配置。多种芯片同时运行请隔离进程、端口和数据目录。变更后重新启动对应进程。
 - 两种配置都未设置时使用 RT1064 的 RAM 范围和 CDC 唤醒。旧 JSON 兼容模式固定跳过额外的 DTR/RTS 翻转。切换至 TOML 或参考板默认配置前，在当前 PowerShell 窗口执行 `Remove-Item Env:SMARTCAR_PORT_PROFILE`。
 - 配置缺失、区间不合法或 Build ID 不一致会拒绝连接。变量访问和 Flash 参数表解码复用同一范围。白名单只约束地址，不能替代板端写保护、索引读写属性及 MCP 授权。
-- 这条路径使用现有串口 v2 数据流。若新增传输封装、CRC 或地址宽度，需另外验证网关传输实现。参考 [UART 原型](uart-mcu-port.md)、[SPI 原型](spi-mcu-port.md)、[AURIX 清单](aurix.txt) 和 [Edge 部署](orangepi-deploy-checklist.md)。
+- 模板使用原始串口 v2 数据流。使用实体 UART 或 Linux SPI 时请选 [stream 端口](mcu-links.md)，并按板卡核对时钟、地址和带宽。另见 [AURIX 清单](aurix.txt) 和 [Edge 部署](orangepi-deploy-checklist.md)。
 
 ## 可选能力与验收
 

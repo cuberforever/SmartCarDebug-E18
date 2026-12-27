@@ -212,8 +212,13 @@ class RemoteTransport(asyncio.DatagramProtocol):
             raise ValueError("请将 Edge 更新到支持 v2 直握手的版本")
         if self.token and health.get("paired") is not True:
             raise ValueError("车端配对凭据无效，请核对该板的配对配置")
-        if "local_socket" in (health.get("capabilities") or []):
+        capabilities = health.get("capabilities") or []
+        if "local_socket" in capabilities:
             self.source_transport = "local_socket"
+        elif "spi" in capabilities:
+            self.source_transport = "spi"
+        elif "uart" in capabilities:
+            self.source_transport = "uart"
         self.targets = health.get("targets")
         if self.targets is not None:
             if (self.target_path or not isinstance(self.targets, list) or len(self.targets) != 2

@@ -1,7 +1,34 @@
 Agent v2 uses COBS plus a zero delimiter. Header is <BBHH>, with version, command,
-request or frame sequence, and payload length, up to 480 bytes. USB does not
-add CRC. A UART port requires separately verified integrity support before use.
-Protocol integers use little endian. Scalar bytes use the CAPS target byte order.
+request or frame sequence, and payload length, up to 480 bytes. The length field
+excludes checksums and COBS overhead. Protocol integers use little endian.
+Scalar bytes use the CAPS target byte order.
+
+Link profiles (choose exactly one on both peers)
+------------------------------------------------
+USB CDC and the local Linux stream keep the original COBS(header + payload) + 00.
+Physical UART is 8N1. It sends COBS(header + payload + CRC16_LE) + 00 for EVERY
+frame including HELLO, ACK and CAPS. The CRC covers header and payload before
+COBS encoding. Use CRC-16/CCITT-FALSE (poly 0x1021, init 0xffff, non-reflected,
+xorout 0, "123456789" -> 0x29b1). Reject bad length or CRC before dispatch.
+Never retry without CRC or mix the independent SLIP experiment into this link.
+
+Linux SPI controller and MCU target use one full-duplex 512-byte slot per CS,
+8-bit MSB-first, active-low CS, mode 0 by default. Both peers pre-load data.
+The MISO reply to a request arrives on a later transaction. Slot layout:
+
+  offset 0  prefix <2sBBBBHH>: "SP", 1, kind, 0, 0, sequence, used
+  offset 10 CRC16_LE over the 10-byte prefix followed by the used payload
+  offset 12 used payload bytes (0..500), zero fill to end of slot
+
+Use the UART CRC algorithm over the specified slot bytes. MOSI kind 1 contains
+zero or one complete USB-format COBS frame. MISO kind 2 holds zero or more
+complete USB-format frames. No splitting, MORE flag or CONTINUE transactions.
+The slot sequence is independent in each direction and advances modulo 65536,
+even for empty polls. Discard repeats and backward jumps, allow forward gaps.
+A new valid HELLO starts a fresh command session and can reset the sequence
+baseline. Empty polling never extends MCU command-session lifetime. Discard the
+first pre-loaded MISO slot after opening. Never reissue commands because of
+a bad slot or a missing ACK. Re-establish the link and verify state separately.
 
 The host sends a v2 HELLO (0) immediately. The firmware ACKs and replies with
 CAPS (8). A valid HELLO starts a fresh session and clears groups and image demand.

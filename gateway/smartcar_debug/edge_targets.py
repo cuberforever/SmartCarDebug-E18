@@ -27,7 +27,8 @@ def split_targets(settings):
         raise ValueError("Linux 设备需要独立的数据目录")
     mcu = device_settings(local_socket="", trigger_enabled=settings.trigger_enabled and
                           settings.display_target == "mcu")
-    linux = device_settings(serial_port="", serial_target=RT1064, edge_web="off", data_dir=directory,
+    linux = device_settings(serial_port="", serial_transport="usb_cdc", spi=None,
+                            serial_target=RT1064, edge_web="off", data_dir=directory,
                             name=f"{settings.name} · Linux", edge_id=settings.edge_id + "-linux",
                             trigger_enabled=settings.trigger_enabled and settings.display_target == "linux")
     targets = [dict(kind=kind, edge_id=config.edge_id, name=f"{settings.name} · {label}",

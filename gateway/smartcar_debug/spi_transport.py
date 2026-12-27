@@ -1,7 +1,12 @@
-"""SPI 回退传输的主机侧原型（独立、可测试；不接入 Workbench，不含 MCU 从机）。
+"""SPI 槽编解码、Linux spidev 驱动及旧的单次事务原型。
 
-设计要点
-========
+正式网关由 spi_device.SpiAgentTransport 复用本文件的槽格式和驱动。
+正式协议每次 CS 全双工交换一个 512 字节槽，请求带一条完整的 COBS 帧或为空，
+响应可含多条带 00 分隔符的完整 COBS 帧。主机和 MCU 分别计数，不自动重放。
+下文的两阶段 SpiTransport 只用于独立实验，不用于连接 MCU 或重试写操作。
+
+旧事务原型设计要点
+==================
 * SPI 是主机驱动的同步事务总线，不是字节流。一次“请求槽 -> 响应槽”交换
   由两个固定 512 字节的槽位组成，槽格式与 CS 时序分开配置：
 
@@ -488,7 +493,7 @@ class SpidevBackend(SpiBackend):
             import spidev  # type: ignore[import-not-found]  # 延迟导入，仅 Linux 需要
         except ImportError as exc:
             raise SpiBackendError(
-                "无法导入 spidev：请在 Linux 主机安装 python3-spidev/spidev，并加载 spi_bcm2835 等内核 spidev 驱动"
+                "无法导入 spidev：请在 Linux 主机安装 python3-spidev/spidev，并确认板上已启用 spidev 设备节点"
             ) from exc
         spi = spidev.SpiDev()
         try:

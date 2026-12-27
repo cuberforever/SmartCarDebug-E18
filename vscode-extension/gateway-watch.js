@@ -20,6 +20,14 @@ const chooseFile = "全部源码文件";
 const runtime = createHostRuntime(vscode);
 const {request, ready, endpoint, gatewayPython} = runtime;
 
+function uartBaud(value) {
+  const digits = String(value ?? "").trim();
+  const baud = Number(digits);
+  if (!/^[0-9]+$/.test(digits) || !Number.isInteger(baud) || baud < 1200 || baud > 4000000)
+    throw new Error("请输入与 MCU 一致的波特率，范围为 1200 到 4000000 的整数。");
+  return baud;
+}
+
 function minimumPeriod(device) {
   return Number.isInteger(device?.min_period) && device.min_period >= 1 &&
     device.min_period <= MAX_PERIOD_MS ? device.min_period : 20;
@@ -363,7 +371,7 @@ class GatewayWatch {
   }
 
   async connect() {
-    await ready();
+    const health = await ready();
     let choice;
     do {
       const ports = await request("ports");
@@ -373,11 +381,42 @@ class GatewayWatch {
       choice = await vscode.window.showQuickPick([...items, {label: "重新扫描串口", refresh: true}],
         {placeHolder: items.length ? "选择由网关独占的本地串口" : "未发现串口，可接线后重新扫描"});
     } while (choice?.refresh);
-    if (choice?.port) await this.openPort(choice.port);
+    if (!choice?.port) return;
+    const port = choice.port;
+    const supportsUart = Array.isArray(health.capabilities) && health.capabilities.includes("uart");
+    if (!supportsUart) return this.openPort(port, health);
+    const mode = await vscode.window.showQuickPick([
+      {label:"USB CDC",description:"默认",detail:"兼容旧版裸 v2，不按串口波特率限速",transport:"usb_cdc"},
+      {label:"UART · 8N1",description:"需 CRC 固件",detail:"UART 或 USB 转串口，需匹配带 CRC-16/CCITT-FALSE 的 MCU 固件",transport:"uart"},
+    ], {placeHolder:port.port + " · 选择连接方式"});
+    if (!mode) return;
+    let baud;
+    if (mode.transport === "uart") {
+      const entered = await vscode.window.showInputBox({
+        title:port.port + " · UART 8N1", prompt:"波特率须与带 CRC 的 MCU 固件一致（1200 到 4000000）。旧版裸 v2 请选 USB CDC。",
+        value:"115200", ignoreFocusOut:true, validateInput:value=>{
+          try { uartBaud(value); } catch (error) { return error.message; }
+        },
+      });
+      if (entered == null) return;
+      baud = uartBaud(entered);
+    }
+    await this.openPort(port, health, mode.transport, baud);
   }
 
-  async openPort(port) {
-    const result = await request("connect", { method: "POST", body: port });
+  async openPort(port, health, transport = "usb_cdc", baud) {
+    if (!port?.stable_id || !port.port) throw new Error("请重新扫描并选择串口。");
+    if (transport !== "uart" && transport !== "usb_cdc")
+      throw new Error("本机串口只支持 USB CDC 和 UART。");
+    const current = await runtime.checkHost();
+    if (!current || current.instance_id !== health?.instance_id)
+      throw new Error("本机网关已变化，请重新扫描串口。");
+    const supportsUart = Array.isArray(current.capabilities) && current.capabilities.includes("uart");
+    if (transport === "uart" && !supportsUart) throw new Error("当前网关不支持 UART，请先更新网关。");
+    const body = {stable_id:port.stable_id, port:port.port};
+    if (supportsUart) body.transport = transport;
+    if (transport === "uart") body.baud = uartBaud(baud);
+    const result = await request("connect", {method:"POST", body});
     this.workspaceEpoch = (this.workspaceEpoch || 0) + 1;
     this.adoptSnapshot(result);
     if (result.connected_device) await this.change("select", { device_id: result.connected_device }, result);
@@ -405,7 +444,7 @@ class GatewayWatch {
     this.updateStatus();
     this.changed.fire();
     try {
-      await ready();
+      const health = await ready();
       const now = await request("workspace");
       const unit = now.devices.find(item => item.device_id === device.device_id);
       if(unit && !unit.online && (unit.source==="remote" || unit.transport==="local_socket" || this.health?.capabilities?.includes("reconnect"))){
@@ -420,6 +459,8 @@ class GatewayWatch {
         if (now.selected !== unit.device_id) await this.change("select", {device_id: unit.device_id}, now);
         return await this.refresh();
       }
+      if ((unit || device).transport === "spi")
+        throw new Error("请在车端 Linux 的 TOML 中配置 SPI，并通过远程连接重新加入车端。");
       // Match the gateway's digest(canonical(stable_id)), never a display name or COM number.
       const ports = (await request("ports")).filter(port => port.stable_id &&
         "serial-" + createHash("sha256").update(JSON.stringify(port.stable_id)).digest("hex").slice(0,16) === device.device_id);
@@ -427,7 +468,10 @@ class GatewayWatch {
         vscode.window.setStatusBarMessage("不能唯一识别原设备，请重新选择串口", 5000);
         return await this.connect();
       }
-      await this.openPort(ports[0]);
+      const previous = unit || device;
+      if (previous.transport === "uart" && !previous.link_budget?.baud) return this.connect();
+      await this.openPort(ports[0], health, previous.transport === "uart" ? "uart" : "usb_cdc",
+        previous.link_budget?.baud);
       vscode.window.setStatusBarMessage("已重新连接 " + ports[0].port, 3500);
     } finally {
       this.connecting = false;
@@ -441,7 +485,7 @@ class GatewayWatch {
     await this.refresh();
     const device = this.selected();
     const actions = [
-      {label: "扫描并连接本地串口", run: () => this.connect()},
+      {label: "扫描并连接本地串口", description:"USB CDC / UART", run: () => this.connect()},
       ...(this.snapshot?.devices.length ? [{label: "切换网关设备", run: () => this.select()}] : []),
       {label: "加入远程车端", run: () => this.joinEdge()},
     ];

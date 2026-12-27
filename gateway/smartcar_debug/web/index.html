@@ -5,13 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>智能车调试工作台</title>
   <meta name="theme-color" content="#142435">
-  <link rel="stylesheet" href="./workbench.css?v=28">
+  <link rel="stylesheet" href="./workbench.css?v=29">
   <link rel="stylesheet" href="./live.css?v=2">
   <link rel="stylesheet" href="./inspector.css?v=1">
   <link rel="stylesheet" href="./drive.css?v=3">
   <link rel="stylesheet" href="./annotations.css?v=5">
   <link rel="stylesheet" href="./annotation-ai.css?v=2">
-  <script type="module" src="./entry.js?v=6"></script>
+  <script type="module" src="./entry.js?v=7"></script>
 </head>
 <body class="workbench" id="top">
   <header class="topbar">
@@ -40,6 +40,7 @@
         <div class="device-status">
           <output id="index-state" aria-live="polite">未连接设备</output>
           <small id="index-id"></small>
+          <small id="link-budget" hidden></small>
         </div>
         <button id="import-index" hidden>导入 ELF / AXF</button>
         <button id="upload-bind" class="primary" hidden disabled title="把选中的索引上传到当前车端网关并重新设置采样订阅">上传并绑定索引</button>
@@ -49,6 +50,21 @@
             <div class="setup-tools">
               <div class="toolbar">
                 <label id="serial-picker">本机串口 <select id="ports"><option value="">请先扫描串口</option></select></label>
+                <label id="serial-method">连接方式
+                  <select id="serial-mode" aria-describedby="serial-hint">
+                    <option value="usb_cdc">USB CDC</option>
+                    <option value="uart" id="uart-option" disabled>UART · 8N1</option>
+                  </select>
+                </label>
+                <label id="baud-field" hidden>波特率
+                  <input id="serial-baud" type="text" inputmode="numeric" pattern="[0-9]+" list="baud-options"
+                    value="115200" autocomplete="off" required disabled aria-describedby="serial-hint baud-error">
+                  <datalist id="baud-options">
+                    <option value="9600"><option value="57600"><option value="115200"><option value="230400">
+                    <option value="460800"><option value="921600"><option value="1000000"><option value="1500000">
+                    <option value="2000000"><option value="3000000"><option value="4000000">
+                  </datalist>
+                </label>
                 <button id="scan">扫描串口</button>
                 <button id="connect" class="primary" disabled>连接设备</button>
                 <button id="recover-local" class="primary" hidden>重新连接车控程序</button>
@@ -60,6 +76,16 @@
                 <label>固件变量索引 <select id="indexes"><option value="">选择索引</option></select></label>
                 <button id="bind" disabled>绑定到设备</button>
               </div>
+            </div>
+            <div class="link-info" id="link-info">
+              <small id="serial-hint"></small>
+              <small id="baud-error" role="alert" hidden></small>
+              <output id="link-usage" hidden></output>
+            </div>
+            <div id="link-traffic" class="row" hidden>
+              <span>最近约 1 秒</span>
+              <output id="link-measured"></output>
+              <button id="refresh-link" type="button">刷新速率</button>
             </div>
             <div id="registration-help" class="row index-help" hidden>
               <span>Linux 车控程序自动注册变量，无需绑定 ELF。导入文件仅供离线预览。</span>

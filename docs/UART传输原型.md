@@ -1,3 +1,5 @@
+> **历史原型**  本文记录早期 UART 方案。1.3.0 的 UART 实现在 COBS 编码前追加 CRC16，两种线格式不兼容。接入新硬件请按 [MCU 链路指南](porting/mcu-links.md) 操作。
+
 # UART 回退传输原型（SLIP + 8B 链路头 + CRC-16/CCITT-FALSE）
 
 > **状态：原型（prototype）/ 未接 Workbench / 未在 E18 验证。**
